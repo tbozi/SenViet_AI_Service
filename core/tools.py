@@ -250,7 +250,8 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
         _update_state({
 
-            "branch": {"id": branch_id},
+            "branch": {"id": branch_id, "name": hname[0] if hname else "Chi nhánh Sen Việt"},
+            "hotelId": branch_id,
 
             "checkIn": check_in,
 
