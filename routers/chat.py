@@ -63,6 +63,9 @@ async def chat_endpoint(request: ChatRequest):
     # Đồng bộ trạng thái thanh toán thời gian thực từ Spring Boot BE (PayOS) trước khi AI trả lời
     try:
         st_sync = state_manager.get_state(session_id)
+        msg_lower = request.message.lower().strip()
+        is_asking_about_booking = any(k in msg_lower for k in ["đơn", "booking", "thanh toán", "chuyển khoản", "mã đơn", "bkg", "check xem", "tra cứu", "tiền"])
+        
         target_order_or_booking = (st_sync.orderId or st_sync.bookingId) if st_sync else None
         if target_order_or_booking:
             import urllib.request, json as _json
@@ -83,10 +86,37 @@ async def chat_endpoint(request: ChatRequest):
                 elif (
                     str(res_obj.get("status", "")).upper() == "CANCELLED"
                     or str(res_obj.get("bookingStatus", "")).upper().startswith("CANCEL")
+                    or str(st_sync.status).upper() == "CANCELLED"
                 ):
-                    state_manager.update_state(session_id, {
-                        "status": "CANCELLED"
-                    })
+                    if is_asking_about_booking:
+                        state_manager.update_state(session_id, {
+                            "status": "CANCELLED",
+                            "qrUrl": None,
+                            "checkoutUrl": None,
+                            "orderCode": None
+                        })
+                    else:
+                        state_manager.update_state(session_id, {
+                            "status": "DRAFT",
+                            "currentStep": "SELECT_ROOM",
+                            "bookingId": None,
+                            "orderId": None,
+                            "qrUrl": None,
+                            "checkoutUrl": None,
+                            "orderCode": None,
+                            "amountToPay": None
+                        })
+        elif st_sync and st_sync.status == "CANCELLED" and not is_asking_about_booking:
+            state_manager.update_state(session_id, {
+                "status": "DRAFT",
+                "currentStep": "SELECT_ROOM",
+                "bookingId": None,
+                "orderId": None,
+                "qrUrl": None,
+                "checkoutUrl": None,
+                "orderCode": None,
+                "amountToPay": None
+            })
     except Exception as sync_err:
         print(f"[Chat Sync Payment Info] {sync_err}")
     
