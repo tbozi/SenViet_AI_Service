@@ -2183,7 +2183,7 @@ def create_payment_qr(booking_id: str, amount: float) -> str:
         )
         with urllib.request.urlopen(be_req, timeout=10) as be_resp:
             be_json = json.loads(be_resp.read().decode("utf-8"))
-            be_result = be_json.get("result") or {}
+            be_result = be_json.get("result") if isinstance(be_json.get("result"), dict) else be_json
             qr_code = be_result.get("qrCode") or ""
             checkout_url = be_result.get("checkoutUrl") or ""
     except Exception as be_err:
@@ -2267,12 +2267,19 @@ def get_booking(booking_id: str) -> str:
                 req_check = urllib.request.Request(check_url, headers={"Accept": "application/json"})
                 with urllib.request.urlopen(req_check, timeout=5) as resp_check:
                     check_data = json.loads(resp_check.read().decode("utf-8"))
-                    res_obj = check_data.get("result") or {}
+                    res_obj = check_data.get("result") if isinstance(check_data.get("result"), dict) else check_data
                     sid = current_session_id.get()
                     if sid:
-                        if res_obj.get("isPaid") is True or str(res_obj.get("status", "")).upper() in ("PAID", "CONFIRMED"):
+                        if (
+                            res_obj.get("isPaid") is True
+                            or str(res_obj.get("status", "")).upper() in ("PAID", "CONFIRMED", "CLOSED")
+                            or str(res_obj.get("bookingStatus", "")).upper() == "CONFIRMED"
+                        ):
                             state_manager.update_state(sid, {"status": "CONFIRMED", "currentStep": "COMPLETED"})
-                        elif str(res_obj.get("status", "")).upper() == "CANCELLED":
+                        elif (
+                            str(res_obj.get("status", "")).upper() == "CANCELLED"
+                            or str(res_obj.get("bookingStatus", "")).upper().startswith("CANCEL")
+                        ):
                             state_manager.update_state(sid, {"status": "CANCELLED"})
             except Exception as sync_err:
                 print(f"[get_booking sync warning] {sync_err}")

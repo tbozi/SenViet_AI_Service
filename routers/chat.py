@@ -70,13 +70,20 @@ async def chat_endpoint(request: ChatRequest):
             req_check = urllib.request.Request(check_url, headers={"Accept": "application/json"})
             with urllib.request.urlopen(req_check, timeout=5) as resp_check:
                 check_data = _json.loads(resp_check.read().decode("utf-8"))
-                res_obj = check_data.get("result") or {}
-                if res_obj.get("isPaid") is True or str(res_obj.get("status", "")).upper() in ("PAID", "CONFIRMED"):
+                res_obj = check_data.get("result") if isinstance(check_data.get("result"), dict) else check_data
+                if (
+                    res_obj.get("isPaid") is True
+                    or str(res_obj.get("status", "")).upper() in ("PAID", "CONFIRMED", "CLOSED")
+                    or str(res_obj.get("bookingStatus", "")).upper() == "CONFIRMED"
+                ):
                     state_manager.update_state(session_id, {
                         "status": "CONFIRMED",
                         "currentStep": "COMPLETED"
                     })
-                elif str(res_obj.get("status", "")).upper() == "CANCELLED":
+                elif (
+                    str(res_obj.get("status", "")).upper() == "CANCELLED"
+                    or str(res_obj.get("bookingStatus", "")).upper().startswith("CANCEL")
+                ):
                     state_manager.update_state(session_id, {
                         "status": "CANCELLED"
                     })

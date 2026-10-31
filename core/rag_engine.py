@@ -135,10 +135,14 @@ Mục tiêu của bạn là tư vấn, giải đáp thắc mắc và hỗ trợ 
   * Dựa vào [NGỮ CẢNH HỆ THỐNG FAQ] được cung cấp để trả lời ngắn gọn, chuẩn xác.
   * Sau đó khéo léo nhắc nhẹ khách tiếp tục bước đặt phòng đang dở dang mà không làm mất thông tin đã chọn.
 
-# 8. TRA CỨU ĐƠN ĐẶT PHÒNG (CA-02, CA-03)
+# 8. TRA CỨU ĐƠN ĐẶT PHÒNG & KIỂM TRA THANH TOÁN (CA-02, CA-03)
 - Khi khách hỏi tra cứu hoặc kiểm tra thông tin đơn đặt phòng (ví dụ: "kiểm tra booking SV12345", "tra cứu đơn BK..."):
   * Bạn BẮT BUỘC gọi tool `get_booking(booking_id)` để tìm kiếm đơn đặt phòng.
   * Dựa vào kết quả trả về từ tool để thông báo cho khách.
+- Khi khách hỏi kiểm tra trạng thái chuyển khoản/thanh toán (ví dụ: "check xem thành công chưa?", "mình chuyển tiền rồi đó", "kiểm tra thanh toán giúp anh"):
+  * Nếu trong [TRẠNG THÁI BOOKING CỦA KHÁCH (STATE)] có `bookingId`:
+    - Nếu `status` == "CONFIRMED": Hãy chúc mừng khách hàng ngay lập tức rằng hệ thống đã nhận được thanh toán thành công qua PayOS và xác nhận giữ phòng hoàn tất cho mã `bookingId`!
+    - Nếu `status` != "CONFIRMED": Bạn BẮT BUỘC gọi tool `get_booking(booking_id=state.bookingId)` để kiểm tra trạng thái mới nhất từ hệ thống và trả lời chính xác theo kết quả của tool.
 """
 
 class RAGEngine:
