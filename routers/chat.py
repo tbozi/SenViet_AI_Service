@@ -59,6 +59,29 @@ async def chat_endpoint(request: ChatRequest):
             if u_email and not g_info.get("email"):
                 g_info["email"] = u_email
             state_manager.update_state(session_id, {"guestInfo": g_info})
+
+    # Đồng bộ trạng thái thanh toán thời gian thực từ Spring Boot BE (PayOS) trước khi AI trả lời
+    try:
+        st_sync = state_manager.get_state(session_id)
+        target_order_or_booking = (st_sync.orderId or st_sync.bookingId) if st_sync else None
+        if target_order_or_booking:
+            import urllib.request, json as _json
+            check_url = f"http://127.0.0.1:8081/payment/check-order-status/{target_order_or_booking}"
+            req_check = urllib.request.Request(check_url, headers={"Accept": "application/json"})
+            with urllib.request.urlopen(req_check, timeout=5) as resp_check:
+                check_data = _json.loads(resp_check.read().decode("utf-8"))
+                res_obj = check_data.get("result") or {}
+                if res_obj.get("isPaid") is True or str(res_obj.get("status", "")).upper() in ("PAID", "CONFIRMED"):
+                    state_manager.update_state(session_id, {
+                        "status": "CONFIRMED",
+                        "currentStep": "COMPLETED"
+                    })
+                elif str(res_obj.get("status", "")).upper() == "CANCELLED":
+                    state_manager.update_state(session_id, {
+                        "status": "CANCELLED"
+                    })
+    except Exception as sync_err:
+        print(f"[Chat Sync Payment Info] {sync_err}")
     
     try:
         history_dicts = [{"role": h.role, "content": h.content} for h in (request.history or [])]

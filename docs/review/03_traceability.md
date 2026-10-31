@@ -1,0 +1,51 @@
+# MA TRẬN ĐỐI CHIẾU TÀI LIỆU VÀ CODE THỰC TẾ (TRACEABILITY MATRIX)
+
+**Phạm vi:** Chatbot trang KHÁCH HÀNG (tư vấn + đặt phòng + thanh toán)
+**Quy tắc gán nhãn:** Chỉ sử dụng các nhãn: `ĐÚNG` | `SAI` | `THIẾU CHI TIẾT` | `LỖI THỜI` | `CHƯA XÁC MINH` (hoặc phân loại thiết kế `KHÁC THIẾT KẾ` / `MỘT PHẦN`).
+**Tiêu chí "ĐÚNG":** Chỉ kết luận ĐÚNG khi đã kiểm tra đường chính, điều kiện biên, xử lý lỗi và cấu hình thực tế.
+
+---
+
+## BẢNG MA TRẬN ĐỐI CHIẾU CHI TIẾT (30 MỆNH ĐỀ)
+
+| CLM-ID | Kết luận | Bằng chứng kiểm chứng (File : Dòng) | Thực tế trong Code | Chênh lệch so với Tài liệu |
+|---|---|---|---|---|
+| **CLM-001** | **ĐÚNG** | `KLTN_HotelManagementAI/config/settings.py:12`<br>`KLTN_HotelManagementAI/main.py:105` | FastAPI khởi chạy tại `HOST: 0.0.0.0`, `PORT: 8000`. | Hoàn toàn khớp. |
+| **CLM-002** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:3, 23, 161-165`<br>`KLTN_HotelManagementAI/config/settings.py:27-28` | Sử dụng thư viện `google.generativeai` kết nối Google Gemini API với model `gemini-flash-lite-latest`. | Hoàn toàn khớp. |
+| **CLM-003** | **ĐÚNG** | `KLTN_HotelManagementAI/core/vector_store.py:23-28`<br>`KLTN_HotelManagementAI/config/settings.py:23-24` | ChromaDB khởi tạo PersistentClient tại `./chroma_data`, collection `senviet_hotel_knowledge`. | Hoàn toàn khớp. |
+| **CLM-004** | **ĐÚNG** | `KLTN_HotelManagementAI/core/vector_store.py:27-28, 124, 178` | Collection thiết lập `metadata={"hnsw:space": "cosine"}`; score tính theo công thức `1.0 - distance`. | Hoàn toàn khớp. |
+| **CLM-005** | **SAI** | `KLTN_HotelManagementAI/ingest_hotel_rules.py:16-110`<br>`KLTN_HotelManagementAI/core/database.py:15-261` | Dữ liệu được nạp thành các đoạn văn bản ngữ nghĩa nguyên khối (domain chunks) theo từng điều khoản/chính sách; không dùng thư viện chia nhỏ ký tự cứng (Text Splitter chunk size 500/50). | Tài liệu ghi chia văn bản thành chunk 500 ký tự overlap 50 ký tự; thực tế code nạp các policy hoàn chỉnh. |
+| **CLM-006** | **ĐÚNG** | `KLTN_HotelManagementAI/chroma_data` (collection `senviet_hotel_knowledge`) | Collection sử dụng embedding mặc định `all-MiniLM-L6-v2` sinh vector đúng 384 chiều, đã lưu trữ 102 vectors. | Hoàn toàn khớp. |
+| **CLM-007** | **SAI** | `KLTN_HotelManagementAI/config/settings.py:32-33`<br>`KLTN_HotelManagementAI/core/rag_engine.py:173-175` | Code cấu hình `TOP_K_RESULTS = 15` và lọc theo ngưỡng `SIMILARITY_THRESHOLD = 0.35` (`valid_docs = [r for r in results if r["score"] >= 0.35]`). Toàn bộ valid_docs được đưa vào prompt. | Tài liệu ghi lấy `top-3`; thực tế code lấy `top-15` và lọc theo ngưỡng 0.35. |
+| **CLM-008** | **SAI** | `KLTN_HotelManagementAI/` (cấu trúc thư mục root) | Thư mục thực tế là `routers/`, `core/`, `config/`, `docs/`, `tests/`. Không có thư mục hay package nào tên là `app.`. | Tài liệu mô tả cấu trúc có tiền tố `app.api`, `app.core.rag`... |
+| **CLM-009** | **SAI** | `KLTN_HotelManagementAI/routers/chat.py:34-36`<br>`KLTN_HotelManagementAI/routers/ingest.py:20, 40`<br>`KLTN_HotelManagementAI/main.py:69-79` | Các endpoint thực tế là: `@router.post("/chat")` và `@router.post("/ai/chat")` (prefix `/api`), `@app.post("/ai/chat")`, `@router.post("/api/ingest")`, `@router.get("/api/health")`. | Tài liệu ghi các endpoint có tiền tố `/api/v1/...` (`/api/v1/chat`, `/api/v1/ingest-sop`). |
+| **CLM-010** | **THIẾU CHI TIẾT** | `KLTN_HotelManagementAI/core/rag_engine.py:9-21, 147-159`<br>`KLTN_HotelManagementAI/core/tools.py:23-1286` | Hệ thống hiện thực và đăng ký tới **11 Tools** (`list_branches`, `check_availability`, `list_services`, `list_valid_promotions`, `calculate_price`, `create_booking`, `create_payment_qr`, `update_guest_info`, `select_room_and_services`, `apply_promotion`, `get_booking`). | Tài liệu chỉ liệt kê 3 tool, thiếu 8 tool then chốt của quy trình đặt phòng & thanh toán PayOS; tên tool tra cứu phòng là `check_availability` (không có tool `get_branch_policy`). |
+| **CLM-011** | **THIẾU CHI TIẾT** | `KLTN_HotelManagementAI/core/tools.py:51` | Tên hàm chính xác là `check_availability(branch_id: int, check_in: str, check_out: str, adults: int, children: int = 0)`. | Tài liệu ghi tên tool là `check_room_availability(hotel_id, check_in, check_out)`. |
+| **CLM-012** | **SAI** | `KLTN_HotelManagementAI/core/tools.py:51-288` | Hàm `check_availability` kết nối trực tiếp vào PostgreSQL qua SQL `SELECT ... FROM rooms WHERE ...` để đếm phòng trống thực tế, không gọi HTTP API sang Spring Boot. | Tài liệu ghi AI gọi API nội bộ của Spring Boot để lấy dữ liệu phòng trống. |
+| **CLM-013** | **KHÁC THIẾT KẾ** | `KLTN_HotelManagementAI/core/rag_engine.py:188-198` | AI nạp `state.branch` vào prompt ngữ cảnh chung và truy vấn RAG theo câu hỏi khách hàng; không nạp file prompt riêng biệt theo từng chi nhánh. | Tài liệu mô tả nạp prompt riêng cho từng chi nhánh. |
+| **CLM-014** | **ĐÚNG** | `SenVietHotelManagement/client/components/ChatWidget.tsx:38, 220-300`<br>`KLTN_HotelManagementBE/src/main/java/.../SocketIOConfig.java:111-186` | Khách hàng chuyển sang Live Chat, tin nhắn được bắn qua Socket.IO sự kiện `customer_send_staff_chat`, định tuyến tới phòng chi nhánh `hotel_{hotelId}` và màn hình lễ tân. | Hoàn toàn khớp. |
+| **CLM-015** | **MỘT PHẦN** | `SenVietHotelManagement/client/components/ChatWidget.tsx:64-65` | Khung chat trên website hoạt động hoàn chỉnh với AI; kênh Zalo OA hiện tại là liên kết chuyển hướng (`https://zalo.me/0989809036`), chưa có webhook bot AI độc lập trên Zalo. | Tài liệu ghi AI tương tác tự động trên cả Website và kênh Zalo OA như nhau. |
+| **CLM-016** | **ĐÚNG** | `SenVietHotelManagement/client/lib/socket.ts:1-7`<br>`KLTN_HotelManagementBE/src/main/java/.../SocketIOConfig.java:42-48` | Giao thức thời gian thực kết nối khách hàng với lễ tân sử dụng Socket.IO trên cổng 8085. | Hoàn toàn khớp (đã đồng bộ chuẩn ở Chương 3). |
+| **CLM-017** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:33`<br>`SenVietHotelManagement/client/components/ChatWidget.tsx:142-143`<br>`KLTN_HotelManagementBE/.../BookingExpiryScheduler.java:25` | Toàn bộ prompt, giao diện thanh toán và backend đều thiết lập thời gian giữ phòng chờ thanh toán đúng 5 phút. | Hoàn toàn khớp. |
+| **CLM-018** | **ĐÚNG** | `KLTN_HotelManagementBE/src/main/java/.../BookingExpiryScheduler.java:23-40` | Spring Boot chạy `@Scheduled(fixedRate = 60000)` quét đơn `PENDING` quá 5 phút và gọi `expirePendingBooking` để tự động hủy đơn và giải phóng phòng. | Hoàn toàn khớp. |
+| **CLM-019** | **ĐÚNG** | `KLTN_HotelManagementBE/.../OrderController.java`<br>`KLTN_HotelManagementBE/.../BookingSocketEmitter.java` | Webhook PayOS xác thực chữ ký HMAC-SHA256, cập nhật trạng thái đơn thành PAID, phát sinh hóa đơn và bắn sự kiện qua Socket.IO. | Hoàn toàn khớp. |
+| **CLM-020** | **ĐÚNG** | `KLTN_HotelManagementAI/routers/chat.py`<br>`KLTN_HotelManagementAI/core/rag_engine.py` | Ca sử dụng UC_003 có Actor chính là Khách hàng, Actor phụ là Google Gemini LLM và ChromaDB Vector Store. | Hoàn toàn khớp. |
+| **CLM-021** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:161-228`<br>`SenVietHotelManagement/client/components/ChatWidget.tsx:183-220` | LLM gọi Tool Calling lấy dữ liệu phòng trống, phản hồi sinh ra cập nhật State để giao diện Frontend render thẻ phòng tương tác. | Hoàn toàn khớp. |
+| **CLM-022** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:133-137, 188-198` | Với các câu hỏi chính sách/nội quy, LLM sử dụng trực tiếp ngữ cảnh `[NGỮ CẢNH HỆ THỐNG FAQ]` từ RAG để phản hồi mà không kích hoạt các tool đặt phòng. | Hoàn toàn khớp. |
+| **CLM-023** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:43` | Prompt chỉ thị rõ: "Bạn KHÔNG output thẻ ```json:booking_card``` hay schema JSON thô. Giao diện Frontend sẽ tự động đọc State từ backend để render thẻ giao diện đồ họa." | Hoàn toàn khớp. |
+| **CLM-024** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:33` | Prompt quy định: "Thời gian giữ phòng tạm thời chờ thanh toán: LUÔN LUÔN LÀ 5 PHÚT (tuyệt đối không nói 15 phút, phải đồng nhất 5 phút với giao diện thẻ giữ phòng)." | Hoàn toàn khớp. |
+| **CLM-025** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:45-60`<br>`KLTN_HotelManagementAI/core/tools.py:117-165` | Prompt và tool `check_availability` tích hợp logic phân chia phòng thông minh khi khách đi đoàn đông hơn 4 người (gợi ý kết hợp phòng Family, Deluxe). | Hoàn toàn khớp. |
+| **CLM-026** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:85-90`<br>`KLTN_HotelManagementAI/ingest_hotel_rules.py:48-52` | Quy tắc Check-in sớm: trước 6h tính 100%, 6h-9h tính 50%, 9h-14h tính 30% giá phòng. Khớp với nghiệp vụ lễ tân. | Hoàn toàn khớp. |
+| **CLM-027** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:91-97`<br>`KLTN_HotelManagementAI/ingest_hotel_rules.py:63-67` | Quy tắc Check-out trễ: trước 12h30 miễn phí, 12h30-15h tính 30%, 15h-18h tính 50%, sau 18h tính 100%. Khớp với nghiệp vụ lễ tân. | Hoàn toàn khớp. |
+| **CLM-028** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:98-104`<br>`KLTN_HotelManagementAI/ingest_hotel_rules.py:78-84`<br>`KLTN_HotelManagementBE/.../BookingCancellationServiceImpl.java` | Quy tắc Hủy phòng: >=72h hoàn 100%, 24h-72h hoàn 50%, <24h phạt 100% tiền phòng. Tiền dịch vụ luôn hoàn 100%. | Hoàn toàn khớp. |
+| **CLM-029** | **ĐÚNG** | `KLTN_HotelManagementAI/core/rag_engine.py:111-116`<br>`KLTN_HotelManagementAI/ingest_hotel_rules.py:32-37` | Quy tắc Khuyến mãi: Mỗi mã chỉ dùng 1 lần/khách; khi hủy booking mã không được hoàn lại. Khớp với logic backend. | Hoàn toàn khớp. |
+| **CLM-030** | **ĐÚNG** | `SoDo_KLTN_HotelManagement/06_Sequence_UC_AI_Chatbot_RAG.png`<br>`KLTN_HotelManagementAI/routers/chat.py` | Sơ đồ tuần tự thể hiện đúng các luồng: Client -> AI Service -> ChromaDB -> Gemini -> Backend Spring Boot -> Client. | Hoàn toàn khớp. |
+
+---
+
+## TỔNG HỢP KẾT QUẢ ĐỐI CHIẾU
+- **Tổng số mệnh đề kiểm tra:** 30
+- **Số mệnh đề ĐÚNG:** **21 / 30** (Chiếm 70.0%)
+- **Số mệnh đề SAI:** **5 / 30** (Chiếm 16.7% — gồm: CLM-005 chunking, CLM-007 top-k, CLM-008 cấu trúc thư mục `app.`, CLM-009 đường dẫn API `/v1/`, CLM-012 truy vấn phòng trống)
+- **Số mệnh đề THIẾU CHI TIẾT:** **2 / 30** (Chiếm 6.7% — gồm: CLM-010 danh sách 11 tools, CLM-011 tham số tool)
+- **Số mệnh đề KHÁC THIẾT KẾ / MỘT PHẦN:** **2 / 30** (Chiếm 6.7% — gồm: CLM-013 nạp prompt chi nhánh, CLM-015 kênh Zalo OA)

@@ -36,7 +36,22 @@ class StateManager:
     def get_state(self, session_id: str = None) -> BookingState:
         sid = session_id or "default_session"
         if sid not in self.sessions:
-            self.sessions[sid] = BookingState(sessionId=sid)
+            restored = None
+            try:
+                from core.chat_history import get_connection
+                conn = get_connection()
+                cur = conn.cursor()
+                cur.execute("SELECT state_json FROM chat_sessions WHERE session_id = %s", (sid,))
+                row = cur.fetchone()
+                cur.close()
+                conn.close()
+                if row and row[0] and isinstance(row[0], dict):
+                    data = dict(row[0])
+                    data["sessionId"] = sid
+                    restored = BookingState(**{k: v for k, v in data.items() if k in BookingState.model_fields})
+            except Exception:
+                pass
+            self.sessions[sid] = restored or BookingState(sessionId=sid)
         return self.sessions[sid]
 
     def update_state(self, session_id: str, updates: Dict[str, Any]) -> BookingState:

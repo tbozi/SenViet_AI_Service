@@ -521,10 +521,14 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
 
             "currentStep": "SELECT_ROOM",
-
-
-
-            "availableRooms": rooms
+            "availableRooms": rooms,
+            "bookingId": None,
+            "orderId": None,
+            "orderCode": None,
+            "qrUrl": None,
+            "checkoutUrl": None,
+            "status": "IDLE",
+            "paymentMethod": None
 
 
 
@@ -701,10 +705,14 @@ def select_room_and_services(room_type_id: str, room_qty: int, service_ids: list
 
 
         "services": [{"id": sid, "quantity": 1} for sid in service_ids],
-
-
-
-        "currentStep": "GET_GUEST_INFO"
+        "currentStep": "GET_GUEST_INFO",
+        "bookingId": None,
+        "orderId": None,
+        "orderCode": None,
+        "qrUrl": None,
+        "checkoutUrl": None,
+        "status": "IDLE",
+        "paymentMethod": None
 
 
 
@@ -1981,14 +1989,15 @@ def create_booking(payment_method: str) -> str:
 
 
                 "paymentMethod": payment_method,
-
-
-
+                "qrUrl": None,
+                "checkoutUrl": None,
                 "currentStep": "SELECT_PAYMENT"
-
-
-
             })
+            if str(payment_method).upper() == "BANK_TRANSFER":
+                try:
+                    create_payment_qr(booking_id, float(total_amount))
+                except Exception as qr_err:
+                    print(f"[create_booking auto QR warning] {qr_err}")
 
 
 
@@ -2083,10 +2092,15 @@ def create_booking(payment_method: str) -> str:
                         "status": "PENDING_PAYMENT",
 
                         "paymentMethod": payment_method,
-
+                        "qrUrl": None,
+                        "checkoutUrl": None,
                         "currentStep": "SELECT_PAYMENT"
-
                     })
+                    if str(payment_method).upper() == "BANK_TRANSFER":
+                        try:
+                            create_payment_qr(booking_id, float(total_amount))
+                        except Exception as qr_err:
+                            print(f"[create_booking fallback auto QR warning] {qr_err}")
 
                     return json.dumps({
 
@@ -2117,542 +2131,197 @@ def create_booking(payment_method: str) -> str:
 
 
 def create_payment_qr(booking_id: str, amount: float) -> str:
-
-
-
     """Tạo mã QR thanh toán PayOS thực tế cho booking."""
-
-
-
     import os, hmac, hashlib, json, time, urllib.request
-
-
-
     from core.state_manager import state_manager
-
-
-
     from core.context import current_session_id
 
-
-
-
-
-
-
     client_id = os.getenv("CLIENT_ID", "2b006e2b-baa6-4168-a9c8-9012b12f619b")
-
-
-
     api_key = os.getenv("API_KEY", "4557908c-3623-4c66-8870-c6b6670568a7")
-
-
-
-    checksum_key = os.getenv("CHECKSUM_KEY", "78c40471d51a1a1e097c020df3ba120b889d109c9d4592d5fdf2c2ce83e08383")
-
-
-
-
-
-
+    checksum_key = os.getenv("CHECKSUM_KEY", "f16ccac1a55fb42c98dc75691405ee5ccb9399429edc8ae196455602a7c71e17")
 
     sid = current_session_id.get()
-
-
-
     state = state_manager.get_state(sid) if sid else None
 
-
-
-    
-
-
-
     if not state or not state.bookingId or not state.orderCode:
-
-
-
         return json.dumps({"status": "error", "message": "Booking chưa được tạo trên hệ thống! Bạn BẮT BUỘC PHẢI gọi tool `create_booking` trước để chốt đơn rồi mới gọi tool này!"}, ensure_ascii=False)
 
-
-
-
-
-
+    # Nếu đơn hiện tại đã tạo mã QR PayOS thực tế rồi thì trả về luôn tránh tạo trùng
+    if (
+        state.bookingId == booking_id
+        and state.qrUrl
+        and not str(state.qrUrl).startswith("https://img.vietqr.io")
+        and state.checkoutUrl
+    ):
+        return json.dumps({
+            "status": "success",
+            "qr_url": state.qrUrl,
+            "checkout_url": state.checkoutUrl,
+            "amount": amount,
+            "bookingId": state.bookingId,
+            "orderId": state.orderId,
+            "orderCode": state.orderCode
+        }, ensure_ascii=False)
 
     order_code = state.orderCode
-
-
-
-
-
-
-
+    order_id_or_booking = state.orderId or booking_id
     int_amount = int(amount)
 
-
-
-    description = f"Thanh toan {booking_id}"[:25]
-
-
-
-    return_url = f"http://localhost:8080/booking-success?bookingId={booking_id}&status=success"
-
-
-
-    cancel_url = f"http://localhost:8080/bookings?status=cancel&bookingId={booking_id}"
-
-
-
-
-
-
-
-    sorted_data = f"amount={int_amount}&cancelUrl={cancel_url}&description={description}&orderCode={order_code}&returnUrl={return_url}"
-
-
-
-    signature = hmac.new(checksum_key.encode(), sorted_data.encode(), hashlib.sha256).hexdigest()
-
-
-
-
-
-
-
-    payload = {
-
-
-
-        "orderCode": order_code,
-
-
-
-        "amount": int_amount,
-
-
-
-        "description": description,
-
-
-
-        "returnUrl": return_url,
-
-
-
-        "cancelUrl": cancel_url,
-
-
-
-        "signature": signature
-
-
-
-    }
-
-
-
-
-
-
-
     checkout_url = ""
-
-
-
     qr_code = ""
 
-
-
-
-
-
-
+    # 1. Ưu tiên gọi qua Spring Boot Backend (/payment/create-qr) để đồng bộ 100% với luồng Web & PayOS
     try:
-
-
-
-        req = urllib.request.Request(
-
-
-
-            "https://api-merchant.payos.vn/v2/payment-requests",
-
-
-
-            data=json.dumps(payload).encode("utf-8"),
-
-
-
-            headers={
-
-
-
-                "Content-Type": "application/json",
-
-
-
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-
-
-
-                "x-client-id": client_id,
-
-
-
-                "x-api-key": api_key
-
-
-
-            }
-
-
-
+        be_payload = {
+            "orderId": order_id_or_booking,
+            "amount": int_amount
+        }
+        be_req = urllib.request.Request(
+            "http://127.0.0.1:8081/payment/create-qr",
+            data=json.dumps(be_payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"}
         )
+        with urllib.request.urlopen(be_req, timeout=10) as be_resp:
+            be_json = json.loads(be_resp.read().decode("utf-8"))
+            be_result = be_json.get("result") or {}
+            qr_code = be_result.get("qrCode") or ""
+            checkout_url = be_result.get("checkoutUrl") or ""
+    except Exception as be_err:
+        print(f"[create_payment_qr -> Spring Boot BE Exception] {be_err}")
 
+    # 2. Dự phòng gọi trực tiếp PayOS với Checksum Key chuẩn nếu BE chưa trả về
+    if not qr_code:
+        description = f"Thanh toan {booking_id}"[:25]
+        return_url = f"http://localhost:8080/booking-success/{booking_id}"
+        cancel_url = f"http://localhost:8080/booking-success/{booking_id}"
+        sorted_data = f"amount={int_amount}&cancelUrl={cancel_url}&description={description}&orderCode={order_code}&returnUrl={return_url}"
+        signature = hmac.new(checksum_key.encode(), sorted_data.encode(), hashlib.sha256).hexdigest()
 
+        payload = {
+            "orderCode": order_code,
+            "amount": int_amount,
+            "description": description,
+            "returnUrl": return_url,
+            "cancelUrl": cancel_url,
+            "signature": signature
+        }
 
-        with urllib.request.urlopen(req, timeout=10) as response:
-
-
-
-            res_data = json.loads(response.read().decode("utf-8"))
-
-
-
-            if res_data.get("code") == "00":
-
-
-
-                data = res_data["data"]
-
-
-
-                checkout_url = data.get("checkoutUrl", "")
-
-
-
-                qr_code = data.get("qrCode", "")
-
-
-
-    except Exception as e:
-
-
-
-        print(f"[PayOS API Exception] {e}")
-
-
-
-
-
-
+        try:
+            req = urllib.request.Request(
+                "https://api-merchant.payos.vn/v2/payment-requests",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                    "x-client-id": client_id,
+                    "x-api-key": api_key
+                }
+            )
+            with urllib.request.urlopen(req, timeout=10) as response:
+                res_data = json.loads(response.read().decode("utf-8"))
+                if res_data.get("code") == "00":
+                    data = res_data["data"]
+                    checkout_url = data.get("checkoutUrl", "")
+                    qr_code = data.get("qrCode", "")
+        except Exception as e:
+            print(f"[PayOS API Exception] {e}")
 
     if not qr_code:
-
-
-
         # Fallback QR if PayOS offline
-
-
-
         qr_code = f"https://img.vietqr.io/image/MB-6172155164659-compact2.png?amount={int_amount}&addInfo={booking_id}&accountName=HUYNH+VAN+HIEU"
-
-
-
         checkout_url = qr_code
 
-
-
-
-
-
-
     _update_state({
-
-
-
         "currentStep": "PAYMENT_PROCESSING",
-
-
-
         "qrUrl": qr_code,
-
-
-
         "checkoutUrl": checkout_url,
-
-
-
         "amountToPay": amount,
-
-
-
         "orderCode": order_code
-
-
-
     })
 
-
-
-
-
-
-
     return json.dumps({
-
-
-
         "status": "success",
-
-
-
         "qr_url": qr_code,
-
-
-
         "checkout_url": checkout_url,
-
-
-
         "amount": amount,
-
-
-
         "bookingId": booking_id,
-
-
-
+        "orderId": state.orderId,
         "orderCode": order_code
-
-
-
     }, ensure_ascii=False)
 
 
-
-
-
-
-
-
-
-
-
 def get_booking(booking_id: str) -> str:
-
-
-
     """Tra cứu thông tin chi tiết của một đơn đặt phòng (booking) theo mã booking."""
-
-
-
     try:
-
-
-
+        import urllib.request
         from core.database import get_db_connection
-
-
-
-        conn = get_db_connection()
-
-
-
-        cur = conn.cursor()
-
-
-
-        
-
-
+        from core.state_manager import state_manager
+        from core.context import current_session_id
 
         clean_id = (booking_id or "").strip()
 
+        # Đồng bộ trạng thái thanh toán từ PayOS qua Spring Boot trước khi đọc DB
+        if clean_id:
+            try:
+                check_url = f"http://127.0.0.1:8081/payment/check-order-status/{clean_id}"
+                req_check = urllib.request.Request(check_url, headers={"Accept": "application/json"})
+                with urllib.request.urlopen(req_check, timeout=5) as resp_check:
+                    check_data = json.loads(resp_check.read().decode("utf-8"))
+                    res_obj = check_data.get("result") or {}
+                    sid = current_session_id.get()
+                    if sid:
+                        if res_obj.get("isPaid") is True or str(res_obj.get("status", "")).upper() in ("PAID", "CONFIRMED"):
+                            state_manager.update_state(sid, {"status": "CONFIRMED", "currentStep": "COMPLETED"})
+                        elif str(res_obj.get("status", "")).upper() == "CANCELLED":
+                            state_manager.update_state(sid, {"status": "CANCELLED"})
+            except Exception as sync_err:
+                print(f"[get_booking sync warning] {sync_err}")
 
-
-        
-
-
+        conn = get_db_connection()
+        cur = conn.cursor()
 
         query = """
-
-
-
         SELECT b.booking_id, b.booking_status, b.created_at,
-
-
-
                c.full_name, c.phone, c.email,
-
-
-
                h.name as hotel_name,
-
-
-
                o.total_amount, o.paid_amount,
-
-
-
                r.room_type, r.room_number,
-
-
-
                bd.checkin_time, bd.checkout_time
-
-
-
         FROM bookings b
-
-
-
         LEFT JOIN customers c ON b.customer_id = c.customer_id
-
-
-
         LEFT JOIN hotels h ON b.hotel_id = h.id
-
-
-
         LEFT JOIN orders o ON b.order_id = o.order_id
-
-
-
         LEFT JOIN booking_details bd ON bd.booking_id = b.booking_id
-
-
-
         LEFT JOIN rooms r ON bd.room_id = r.room_id
-
-
-
         WHERE b.booking_id = %s OR b.booking_id ILIKE %s
-
-
-
         LIMIT 1
-
-
-
         """
-
-
-
         cur.execute(query, (clean_id, f"%{clean_id}%"))
-
-
-
         row = cur.fetchone()
-
-
-
         cur.close()
-
-
-
         conn.close()
 
-
-
-        
-
-
-
         if not row:
-
-
-
             return json.dumps({
-
-
-
                 "status": "not_found",
-
-
-
                 "message": f"Không tìm thấy đơn đặt phòng với mã {booking_id}. Quý khách vui lòng kiểm tra lại mã hoặc cung cấp số điện thoại đặt phòng để em kiểm tra giúp ạ!"
-
-
-
             }, ensure_ascii=False)
 
-
-
-            
-
-
-
         b_id, b_status, b_created, c_name, c_phone, c_email, h_name, total, paid, r_type, r_num, c_in, c_out = row
-
-
-
+        is_paid = (str(b_status).upper() in ("CONFIRMED", "CHECKED_IN", "COMPLETED")) or (paid and total and float(paid) >= float(total))
         return json.dumps({
-
-
-
             "status": "success",
-
-
-
             "bookingId": b_id,
-
-
-
             "hotel": h_name or "Khách sạn Sen Việt",
-
-
-
             "customerName": c_name or "Quý khách",
-
-
-
             "roomType": r_type or "STANDARD",
-
-
-
             "roomNumber": r_num,
-
-
-
             "checkIn": str(c_in) if c_in else None,
-
-
-
             "checkOut": str(c_out) if c_out else None,
-
-
-
-            "bookingStatus": b_status,
-
-
-
+            "bookingStatus": "CONFIRMED (ĐÃ THANH TOÁN THÀNH CÔNG)" if is_paid else b_status,
+            "isPaid": bool(is_paid),
             "totalAmount": float(total) if total else 0.0,
-
-
-
             "paidAmount": float(paid) if paid else 0.0
-
-
-
         }, ensure_ascii=False)
-
-
-
     except Exception as e:
-
-
-
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
-
-
-
-
-
-
-
-
-
-
-
