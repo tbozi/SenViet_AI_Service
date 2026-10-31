@@ -1,3 +1,4 @@
+import contextvars
 import json
 import uuid
 import datetime
@@ -16,6 +17,9 @@ from core.chat_history import save_chat_turn, get_session_history, delete_sessio
 genai.configure(api_key=settings.GEMINI_API_KEY)
 
 router = APIRouter(prefix="/api/admin-ai", tags=["Admin & Staff Copilot"])
+
+current_staff_branch_context = contextvars.ContextVar("current_staff_branch_context", default={"hotel_id": 3, "hotel_name": "Sen Việt Đà Nẵng"})
+
 
 # ==================== DATA SCHEMAS ====================
 
@@ -47,15 +51,30 @@ def _clean_vn(text: str) -> str:
         return ""
     return "".join(c for c in unicodedata.normalize('NFD', text.lower()) if unicodedata.category(c) != 'Mn')
 
-def _find_matching_hotel(cur, branch_keyword: str):
+def _find_matching_hotel(cur, branch_keyword: str = ""):
     cur.execute("SELECT id, name, address, phone FROM hotels ORDER BY id")
     hotels = cur.fetchall()
     if not hotels:
         return None
+
+    ctx = current_staff_branch_context.get()
+    default_hotel_id = ctx.get("hotel_id", 3)
+    default_hotel_name = ctx.get("hotel_name", "Sen Việt Đà Nẵng")
+
     if not branch_keyword or not branch_keyword.strip():
+        for h in hotels:
+            if h[0] == default_hotel_id or _clean_vn(default_hotel_name) in _clean_vn(h[1]):
+                return h
         return hotels[0]
 
     kw = _clean_vn(branch_keyword)
+
+    # Nếu người dùng hỏi chung chung về "hiện tại", "ở đây", "chúng ta", "chi nhánh này"
+    if any(k in kw for k in ["hien tai", "dang lam", "cua toi", "chung ta", "o day", "nay"]):
+        for h in hotels:
+            if h[0] == default_hotel_id or _clean_vn(default_hotel_name) in _clean_vn(h[1]):
+                return h
+
     for h in hotels:
         h_name = _clean_vn(h[1])
         h_addr = _clean_vn(h[2]) if h[2] else ""
@@ -77,11 +96,15 @@ def _find_matching_hotel(cur, branch_keyword: str):
                 if target in _clean_vn(h[1]):
                     return h
 
+    # Mặc định về đúng chi nhánh nhân viên đang làm việc thay vì Sài Gòn
+    for h in hotels:
+        if h[0] == default_hotel_id or _clean_vn(default_hotel_name) in _clean_vn(h[1]):
+            return h
     return hotels[0]
 
 # ==================== CÁC TOOL NGHIỆP VỤ THỰC TẾ TRONG DATABASE ====================
 
-def query_room_availability(branch_keyword: str = "Sài Gòn", room_type: str = "") -> str:
+def query_room_availability(branch_keyword: str = "", room_type: str = "") -> str:
     """
     Tra cứu số lượng phòng và trạng thái phòng thực tế trong cơ sở dữ liệu (bảng rooms và branch_room_policies).
     Trả về số phòng READY/AVAILABLE, OCCUPIED, DIRTY kèm giá niêm yết theo từng hạng phòng.
@@ -274,7 +297,7 @@ def query_booking_details(keyword: str) -> str:
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
 
-def get_daily_operational_summary(branch_keyword: str = "Sài Gòn", query_date: str = "") -> str:
+def get_daily_operational_summary(branch_keyword: str = "", query_date: str = "") -> str:
     """
     Báo cáo danh sách vận hành trong ngày tại chi nhánh:
     Danh sách khách check-in hôm nay, check-out hôm nay, danh sách phòng bẩn cần dọn (DIRTY) từ cơ sở dữ liệu.
@@ -342,7 +365,7 @@ def get_daily_operational_summary(branch_keyword: str = "Sài Gòn", query_date:
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
 
-def get_revenue_and_occupancy_report(branch_keyword: str = "Sài Gòn") -> str:
+def get_revenue_and_occupancy_report(branch_keyword: str = "") -> str:
     """
     Thống kê doanh thu và số lượng đặt phòng thực tế trong cơ sở dữ liệu (bảng orders và bookings).
     Tuyệt đối không giả lập hay tạo dữ liệu ảo.
@@ -403,7 +426,7 @@ def get_revenue_and_occupancy_report(branch_keyword: str = "Sài Gòn") -> str:
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
 
-def get_customer_reviews_analysis(branch_keyword: str = "Sài Gòn") -> str:
+def get_customer_reviews_analysis(branch_keyword: str = "") -> str:
     """
     Truy vấn và phân tích đánh giá thực tế của khách hàng từ bảng reviews trong cơ sở dữ liệu.
     Không dùng văn bản dựng sẵn.
@@ -504,7 +527,7 @@ def get_hotel_services_and_promotions(branch_keyword: str = "") -> str:
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
 
-def get_today_duty_roster(branch_keyword: str = "Sài Gòn", query_date: str = "") -> str:
+def get_today_duty_roster(branch_keyword: str = "", query_date: str = "") -> str:
     """
     Tra cứu danh sách ca trực thực tế trong ngày từ bảng shift_assignments và leave_requests.
     """
@@ -579,7 +602,7 @@ def get_today_duty_roster(branch_keyword: str = "Sài Gòn", query_date: str = "
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
 
-def get_weekly_schedule_overview(branch_keyword: str = "Sài Gòn", week_start_date: str = "") -> str:
+def get_weekly_schedule_overview(branch_keyword: str = "", week_start_date: str = "") -> str:
     """
     Tra cứu thời khóa biểu ca trực cả tuần của chi nhánh từ bảng shift_assignments.
     """
@@ -648,7 +671,7 @@ def schedule_weekly_shifts_ai(hotel_id: int, week_start_date: str = "", requirem
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
 
-def get_staff_directory(branch_keyword: str = "Sài Gòn") -> str:
+def get_staff_directory(branch_keyword: str = "") -> str:
     """
     Lấy danh bạ toàn bộ nhân sự thực tế từ bảng employees: Mã NV, họ tên, chức vụ, số điện thoại.
     """
@@ -676,7 +699,24 @@ def get_staff_directory(branch_keyword: str = "Sài Gòn") -> str:
 
 # ==================== LIST OF ALL TOOLS ====================
 
+
+def get_current_active_branch() -> str:
+    """
+    Tra cứu thông tin chi nhánh khách sạn hiện tại mà Quản lý / Nhân viên đang đăng nhập và điều hành.
+    Sử dụng khi nhân viên hỏi: 'giờ đang ở chi nhánh nào?', 'chúng ta đang ở chi nhánh nào?', 'tôi đang quản lý cơ sở nào?', v.v.
+    """
+    ctx = current_staff_branch_context.get()
+    h_id = ctx.get("hotel_id", 3)
+    h_name = ctx.get("hotel_name", "Sen Việt Đà Nẵng")
+    return json.dumps({
+        "status": "success",
+        "current_hotel_id": h_id,
+        "current_hotel_name": h_name,
+        "message": f"Quý Quản lý / Nhân viên hiện đang đăng nhập và làm việc trực tiếp tại chi nhánh: {h_name} (Mã cơ sở: {h_id})."
+    }, ensure_ascii=False)
+
 ADMIN_COPILOT_TOOLS = [
+    get_current_active_branch,
     query_room_availability,
     query_booking_details,
     get_daily_operational_summary,
@@ -706,9 +746,11 @@ def build_admin_copilot_system_instruction(today_date: str, staff_hotel_name: st
     return f"""Bạn là **Trợ lý AI Quản trị Khách sạn Sen Việt (Staff & Admin Copilot)** — Hỗ trợ Ban Quản lý, Lễ tân và Nhân viên vận hành của Hệ thống Khách sạn Sen Việt.
 
 # ĐỊA BÀN HOẠT ĐỘNG VÀ CHI NHÁNH LÀM VIỆC CỦA NHÂN VIÊN:
-- Quản trị viên / Nhân viên đang đăng nhập tại chi nhánh: **{staff_hotel_name} (ID: {staff_hotel_id})**.
-- QUY TẮC BẮT BUỘC: Khi nhân viên hỏi về phòng (phòng trống, phòng có khách đang ở, phòng bẩn), doanh thu, lịch trực, ca trực hôm nay, danh bạ nhân sự MÀ KHÔNG GHI RÕ CHI NHÁNH NÀO KHÁC, bạn BẮT BUỘC PHẢI MẶC ĐỊNH TRA CỨU TẠI CHI NHÁNH CỦA NHÂN VIÊN LÀ: **{staff_hotel_name}**!
-- Gọi công cụ với branch_keyword="{staff_hotel_name}" (ví dụ: `query_room_availability(branch_keyword="{staff_hotel_name}")`, `get_today_duty_roster(branch_keyword="{staff_hotel_name}")`).
+- Quản trị viên / Nhân viên đang đăng nhập và làm việc tại chi nhánh: **{staff_hotel_name} (ID: {staff_hotel_id})**.
+- KHI ĐƯỢC HỎI VỀ CHI NHÁNH HIỆN TẠI (ví dụ: 'giờ đang ở chi nhánh nào', 'chúng ta đang ở chi nhánh nào', 'trang hiện tại là chi nhánh nào', 'tôi đang quản lý chi nhánh nào'):
+  + Bạn BẮT BUỘC PHẢI TRẢ LỜI NGAY VÀ LUÔN: **Anh/Chị đang ở chi nhánh {staff_hotel_name} (Mã chi nhánh: {staff_hotel_id})**!
+  + TUYỆT ĐỐI KHÔNG ĐƯỢC NÓI LÀ 'giao diện chưa truyền tên chi nhánh' hay 'không xác định được' hay 'vui lòng cho biết tên chi nhánh'!
+- QUY TẮC BẮT BUỘC: Khi nhân viên hỏi về phòng (phòng trống, phòng có khách đang ở OCCUPIED, phòng bẩn DIRTY), doanh thu, lịch trực, ca trực hôm nay, danh bạ nhân sự MÀ KHÔNG GHI RÕ CHI NHÁNH NÀO KHÁC, bạn BẮT BUỘC PHẢI MẶC ĐỊNH TRA CỨU TẠI CHI NHÁNH CỦA NHÂN VIÊN LÀ: **{staff_hotel_name}**!
 - TUYỆT ĐỐI KHÔNG TỰ Ý CHUYỂN SANG CHI NHÁNH SÀI GÒN HOẶC CHI NHÁNH KHÁC KHI NGƯỜI DÙNG KHÔNG YÊU CẦU!
 
 # 1. NGUYÊN TẮC BẮT BUỘC (TUÂN THỦ 100%):
@@ -744,15 +786,27 @@ async def admin_chat_endpoint(request: AdminChatRequest):
     session_id = request.sessionId if request.sessionId and request.sessionId.strip() else str(uuid.uuid4())
     today_date = get_current_date()
 
-    staff_hotel_id = request.hotelId or 3
+    staff_hotel_id = request.hotelId
     staff_hotel_name = request.hotelName
-    if not staff_hotel_name and staff_hotel_id:
+    if staff_hotel_id and not staff_hotel_name:
         try:
-            staff_hotel_name = HOTEL_ID_TO_NAME.get(int(staff_hotel_id), "Sen Việt Đà Nẵng")
+            staff_hotel_name = HOTEL_ID_TO_NAME.get(int(staff_hotel_id))
         except:
-            staff_hotel_name = "Sen Việt Đà Nẵng"
-    if not staff_hotel_name:
-        staff_hotel_name = "Sen Việt Đà Nẵng"
+            pass
+    if not staff_hotel_id and staff_hotel_name:
+        for hid, hname in HOTEL_ID_TO_NAME.items():
+            if _clean_vn(staff_hotel_name) in _clean_vn(hname):
+                staff_hotel_id = hid
+                break
+
+    try:
+        staff_hotel_id = int(staff_hotel_id) if staff_hotel_id else 3
+    except:
+        staff_hotel_id = 3
+    staff_hotel_name = staff_hotel_name or HOTEL_ID_TO_NAME.get(staff_hotel_id, "Sen Việt Đà Nẵng")
+
+    # Lưu context để các tools tự động truy xuất đúng chi nhánh này
+    current_staff_branch_context.set({"hotel_id": staff_hotel_id, "hotel_name": staff_hotel_name})
 
     try:
         model = genai.GenerativeModel(
