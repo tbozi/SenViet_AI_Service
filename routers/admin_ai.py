@@ -27,6 +27,8 @@ class AdminChatRequest(BaseModel):
     message: str = Field(..., description="Câu hỏi hoặc lệnh điều hành từ Admin / Nhân viên")
     sessionId: Optional[str] = Field(None, description="Mã phiên hội thoại (UUID)")
     history: Optional[List[AdminChatMessage]] = Field(default=[], description="Lịch sử tin nhắn")
+    hotelId: Optional[Any] = Field(None, description="ID chi nhánh nhân viên đang làm việc")
+    hotelName: Optional[str] = Field(None, description="Tên chi nhánh nhân viên đang làm việc")
 
 class AdminChatResult(BaseModel):
     reply: str = Field(..., description="Câu trả lời từ Trợ lý AI Quản trị")
@@ -687,10 +689,27 @@ ADMIN_COPILOT_TOOLS = [
     get_staff_directory
 ]
 
+
+HOTEL_ID_TO_NAME = {
+    1: "Sen Việt Sài Gòn",
+    2: "Sen Việt Hà Nội",
+    3: "Sen Việt Đà Nẵng",
+    4: "Sen Việt Nha Trang",
+    5: "Sen Việt Đà Lạt",
+    6: "Sen Việt Gò Công",
+    7: "Sen Việt An Nhơn",
+}
+
 # ==================== STRICT SYSTEM INSTRUCTION ====================
 
-def build_admin_copilot_system_instruction(today_date: str) -> str:
+def build_admin_copilot_system_instruction(today_date: str, staff_hotel_name: str = "Sen Việt Đà Nẵng", staff_hotel_id: Any = 3) -> str:
     return f"""Bạn là **Trợ lý AI Quản trị Khách sạn Sen Việt (Staff & Admin Copilot)** — Hỗ trợ Ban Quản lý, Lễ tân và Nhân viên vận hành của Hệ thống Khách sạn Sen Việt.
+
+# ĐỊA BÀN HOẠT ĐỘNG VÀ CHI NHÁNH LÀM VIỆC CỦA NHÂN VIÊN:
+- Quản trị viên / Nhân viên đang đăng nhập tại chi nhánh: **{staff_hotel_name} (ID: {staff_hotel_id})**.
+- QUY TẮC BẮT BUỘC: Khi nhân viên hỏi về phòng (phòng trống, phòng có khách đang ở, phòng bẩn), doanh thu, lịch trực, ca trực hôm nay, danh bạ nhân sự MÀ KHÔNG GHI RÕ CHI NHÁNH NÀO KHÁC, bạn BẮT BUỘC PHẢI MẶC ĐỊNH TRA CỨU TẠI CHI NHÁNH CỦA NHÂN VIÊN LÀ: **{staff_hotel_name}**!
+- Gọi công cụ với branch_keyword="{staff_hotel_name}" (ví dụ: `query_room_availability(branch_keyword="{staff_hotel_name}")`, `get_today_duty_roster(branch_keyword="{staff_hotel_name}")`).
+- TUYỆT ĐỐI KHÔNG TỰ Ý CHUYỂN SANG CHI NHÁNH SÀI GÒN HOẶC CHI NHÁNH KHÁC KHI NGƯỜI DÙNG KHÔNG YÊU CẦU!
 
 # 1. NGUYÊN TẮC BẮT BUỘC (TUÂN THỦ 100%):
 1. **ĐỐI TƯỢNG PHỤC VỤ LÀ NHÂN VIÊN / ADMIN NỘI BỘ:**
@@ -725,11 +744,21 @@ async def admin_chat_endpoint(request: AdminChatRequest):
     session_id = request.sessionId if request.sessionId and request.sessionId.strip() else str(uuid.uuid4())
     today_date = get_current_date()
 
+    staff_hotel_id = request.hotelId or 3
+    staff_hotel_name = request.hotelName
+    if not staff_hotel_name and staff_hotel_id:
+        try:
+            staff_hotel_name = HOTEL_ID_TO_NAME.get(int(staff_hotel_id), "Sen Việt Đà Nẵng")
+        except:
+            staff_hotel_name = "Sen Việt Đà Nẵng"
+    if not staff_hotel_name:
+        staff_hotel_name = "Sen Việt Đà Nẵng"
+
     try:
         model = genai.GenerativeModel(
             model_name=settings.GEMINI_MODEL,
             tools=ADMIN_COPILOT_TOOLS,
-            system_instruction=build_admin_copilot_system_instruction(today_date)
+            system_instruction=build_admin_copilot_system_instruction(today_date, staff_hotel_name, staff_hotel_id)
         )
 
         formatted_history = []
@@ -742,6 +771,7 @@ async def admin_chat_endpoint(request: AdminChatRequest):
 
         user_input_prompt = f"""[YÊU CẦU NGHIỆP VỤ TỪ QUẢN TRỊ VIÊN / NHÂN VIÊN]
 Hôm nay là ngày: {today_date}.
+Chi nhánh nhân viên đang làm việc: {staff_hotel_name} (ID: {staff_hotel_id}).
 Tin nhắn của Quản trị viên: {request.message}"""
 
         reply_text = ""
