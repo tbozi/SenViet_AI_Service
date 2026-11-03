@@ -28,6 +28,7 @@ class BookingState(BaseModel):
     checkoutUrl: Optional[str] = None
     orderCode: Optional[int] = None
     amountToPay: Optional[float] = None
+    cardAction: Optional[str] = None
 
 class StateManager:
     def __init__(self):

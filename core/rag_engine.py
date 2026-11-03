@@ -178,6 +178,7 @@ class RAGEngine:
     def generate_response(self, message: str, history: list = None) -> dict:
         session_id = current_session_id.get() or "default_session"
         current_session_id.set(session_id)
+        state_manager.update_state(session_id, {"cardAction": None})
         state = state_manager.get_state(session_id)
         
         # 1. Retrieval

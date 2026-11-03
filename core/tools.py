@@ -358,7 +358,8 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
 
 
-                "availableRooms": branch_rooms
+                "availableRooms": branch_rooms,
+                "cardAction": "SHOW_ROOM_OPTIONS"
 
 
 
@@ -522,6 +523,7 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
             "currentStep": "SELECT_ROOM",
             "availableRooms": rooms,
+            "cardAction": "SHOW_ROOM_OPTIONS",
             "bookingId": None,
             "orderId": None,
             "orderCode": None,
@@ -2233,6 +2235,7 @@ def create_payment_qr(booking_id: str, amount: float) -> str:
 
     _update_state({
         "currentStep": "PAYMENT_PROCESSING",
+        "cardAction": "SHOW_PAYOS_PAYMENT",
         "qrUrl": qr_code,
         "checkoutUrl": checkout_url,
         "amountToPay": amount,
