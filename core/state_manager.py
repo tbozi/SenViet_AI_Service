@@ -29,6 +29,7 @@ class BookingState(BaseModel):
     orderCode: Optional[int] = None
     amountToPay: Optional[float] = None
     cardAction: Optional[str] = None
+    isConfirmed: bool = False
 
 class StateManager:
     def __init__(self):

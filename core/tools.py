@@ -359,7 +359,10 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
 
                 "availableRooms": branch_rooms,
-                "cardAction": "SHOW_ROOM_OPTIONS"
+                "cardAction": "SHOW_ROOM_OPTIONS",
+                "promoCode": None,
+                "services": [],
+                "isConfirmed": False
 
 
 
@@ -524,6 +527,9 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
             "currentStep": "SELECT_ROOM",
             "availableRooms": rooms,
             "cardAction": "SHOW_ROOM_OPTIONS",
+            "promoCode": None,
+            "services": [],
+            "isConfirmed": False,
             "bookingId": None,
             "orderId": None,
             "orderCode": None,
@@ -1522,6 +1528,15 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
 
 
 
+
+def confirm_booking() -> str:
+    """Xác nhận đặt phòng từ khách hàng. Bắt buộc gọi khi khách hàng đã xem tóm tắt thông tin đơn phòng và nói 'xác nhận', 'đồng ý', 'chốt đơn', 'ok đặt' hoặc bấm nút xác nhận đặt phòng."""
+    _update_state({"isConfirmed": True, "currentStep": "CONFIRM_BOOKING"})
+    return json.dumps({
+        "status": "success",
+        "message": "Đã ghi nhận khách hàng XÁC NHẬN ĐẶT PHÒNG thành công! Bây giờ bạn có thể gọi create_booking để chốt đơn tạo mã booking và tạo mã QR thanh toán PayOS."
+    }, ensure_ascii=False)
+
 def create_booking(payment_method: str) -> str:
 
 
@@ -1559,6 +1574,14 @@ def create_booking(payment_method: str) -> str:
 
 
         state = state_manager.get_state(sid)
+
+        # GUARD: Bắt buộc khách hàng phải xác nhận trước khi tạo booking!
+        if not getattr(state, "isConfirmed", False):
+            return json.dumps({
+                "status": "error",
+                "message": "CHƯA THỂ TẠO BOOKING VÌ KHÁCH HÀNG CHƯA XÁC NHẬN! Bạn BẮT BUỘC phải thực hiện đủ các bước: 1) Hỏi khách có muốn dùng thêm dịch vụ nào không (list_services). 2) Hỏi khách có mã ưu đãi / voucher nào muốn dùng không (list_valid_promotions). 3) Tóm tắt chi tiết booking kèm tổng tiền và hỏi khách: 'Anh/chị vui lòng kiểm tra và xác nhận để em tiến hành đặt phòng nhé ạ!'. TUYỆT ĐỐI KHÔNG TỰ Ý CHỐT ĐƠN khi khách chưa nói xác nhận!"
+            }, ensure_ascii=False)
+
 
 
 
