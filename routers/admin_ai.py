@@ -33,6 +33,8 @@ class AdminChatRequest(BaseModel):
     history: Optional[List[AdminChatMessage]] = Field(default=[], description="Lịch sử tin nhắn")
     hotelId: Optional[Any] = Field(None, description="ID chi nhánh nhân viên đang làm việc")
     hotelName: Optional[str] = Field(None, description="Tên chi nhánh nhân viên đang làm việc")
+    roles: Optional[List[str]] = Field(default=[], description="Danh sách role của người dùng (ROLE_MANAGER, ROLE_RECEPTIONIST,...)")
+    userRole: Optional[str] = Field(None, description="Tên chức danh/vị trí của người dùng")
 
 class AdminChatResult(BaseModel):
     reply: str = Field(..., description="Câu trả lời từ Trợ lý AI Quản trị")
@@ -659,8 +661,18 @@ def get_weekly_schedule_overview(branch_keyword: str = "", week_start_date: str 
 def schedule_weekly_shifts_ai(hotel_id: int, week_start_date: str = "", requirements: str = "") -> str:
     """
     AI tự động phân công lịch trực tuần mới cho nhân viên dựa trên các ràng buộc nghiệp vụ thực tế và lưu vào cơ sở dữ liệu.
+    LƯU Ý BẢO MẬT: Chỉ cấp Quản lý chi nhánh (ROLE_MANAGER, ROLE_ADMIN, ROLE_SUPER_ADMIN) mới có thẩm quyền thực thi.
     """
     try:
+        ctx = current_staff_branch_context.get()
+        user_roles = ctx.get("roles", [])
+        is_manager = any(r in user_roles for r in ["ROLE_MANAGER", "ROLE_ADMIN", "ROLE_SUPER_ADMIN"])
+        if not is_manager:
+            return json.dumps({
+                "status": "forbidden",
+                "message": "Từ chối quyền hạn: Thao tác phân công và lưu lịch trực tuần vào hệ thống chỉ dành cho Quản lý chi nhánh (ROLE_MANAGER). Nhân viên/Lễ tân không có thẩm quyền thực hiện thao tác này."
+            }, ensure_ascii=False)
+
         res = staff_scheduler.generate_schedule(
             hotel_id=hotel_id,
             week_start_str=week_start_date or None,
@@ -742,7 +754,20 @@ HOTEL_ID_TO_NAME = {
 
 # ==================== STRICT SYSTEM INSTRUCTION ====================
 
-def build_admin_copilot_system_instruction(today_date: str, staff_hotel_name: str = "Sen Việt Đà Nẵng", staff_hotel_id: Any = 3) -> str:
+def build_admin_copilot_system_instruction(today_date: str, staff_hotel_name: str = "Sen Việt Đà Nẵng", staff_hotel_id: Any = 3, user_roles: Optional[List[str]] = None, user_position: str = "Nhân viên") -> str:
+    roles_list = user_roles or []
+    is_manager = any(r in roles_list for r in ["ROLE_MANAGER", "ROLE_ADMIN", "ROLE_SUPER_ADMIN"])
+    roles_display = ", ".join(roles_list) if roles_list else "Chưa xác định"
+
+    if is_manager:
+        rbac_guidance = """- NGƯỜI DÙNG HIỆN TẠI LÀ QUẢN LÝ / ADMIN: Có toàn quyền yêu cầu AI phân công ca trực tuần bằng tool `schedule_weekly_shifts_ai`."""
+    else:
+        rbac_guidance = f"""- NGƯỜI DÙNG HIỆN TẠI LÀ NHÂN VIÊN TUYẾN ĐẦU / LỄ TÂN ({user_position}):
+     + BẠN TUYỆT ĐỐI KHÔNG được gợi ý, khuyến nghị, hỏi ý kiến hay gọi công cụ `schedule_weekly_shifts_ai`.
+     + NẾU người dùng yêu cầu xếp lịch, phân ca làm ('xếp ca tuần', 'phân ca cho nhân viên', 'sắp lịch trực', 'đổi ca làm'): BẠN BẮT BUỘC PHẢI TỪ CHỐI LỊCH SỰ:
+       'Dạ nghiệp vụ phân công và điều phối ca trực tuần thuộc thẩm quyền của Quản lý chi nhánh (Manager). Với vai trò {user_position}, em chỉ có thể hỗ trợ Anh/Chị tra cứu lịch ca của bản thân, tra cứu phòng hoặc thông tin khách lưu trú ạ!'
+     + Bạn vẫn hỗ trợ đầy đủ các yêu cầu nghiệp vụ lễ tân hợp lệ: tra cứu phòng trống (`query_room_availability`), tra cứu booking (`query_booking_details`), tra cứu danh bạ nhân sự (`get_staff_directory`), tra cứu dịch vụ/khuyến mãi (`get_hotel_services_and_promotions`), tra cứu ca trực hôm nay (`get_today_duty_roster`)."""
+
     return f"""Bạn là **Trợ lý AI Quản trị Khách sạn Sen Việt (Staff & Admin Copilot)** — Hỗ trợ Ban Quản lý, Lễ tân và Nhân viên vận hành của Hệ thống Khách sạn Sen Việt.
 
 # ĐỊA BÀN HOẠT ĐỘNG VÀ CHI NHÁNH LÀM VIỆC CỦA NHÂN VIÊN:
@@ -777,6 +802,11 @@ def build_admin_copilot_system_instruction(today_date: str, staff_hotel_name: st
 
 # 3. THỜI GIAN HIỆN TẠI:
 - Hôm nay là ngày: {today_date}.
+
+# 4. QUY ĐỊNH BẢO MẬT & PHÂN QUYỀN (RBAC GUARD - BẮT BUỘC TUÂN THỦ):
+- Người dùng đang tương tác có chức danh: **{user_position}** (Vai trò hệ thống: {roles_display}).
+- NGUYÊN TẮC: Phân công lịch làm việc tuần cho toàn bộ nhân sự chi nhánh là thẩm quyền độc quyền của Ban Quản lý.
+{rbac_guidance}
 """
 
 # ==================== ENDPOINT HANDLERS ====================
@@ -805,14 +835,27 @@ async def admin_chat_endpoint(request: AdminChatRequest):
         staff_hotel_id = 3
     staff_hotel_name = staff_hotel_name or HOTEL_ID_TO_NAME.get(staff_hotel_id, "Sen Việt Đà Nẵng")
 
-    # Lưu context để các tools tự động truy xuất đúng chi nhánh này
-    current_staff_branch_context.set({"hotel_id": staff_hotel_id, "hotel_name": staff_hotel_name})
+    # Lưu context để các tools tự động truy xuất đúng chi nhánh và phân quyền này
+    user_roles = request.roles or []
+    user_pos = request.userRole or "Nhân viên"
+    current_staff_branch_context.set({
+        "hotel_id": staff_hotel_id,
+        "hotel_name": staff_hotel_name,
+        "roles": user_roles,
+        "position": user_pos
+    })
 
     try:
         model = genai.GenerativeModel(
             model_name=settings.GEMINI_MODEL,
             tools=ADMIN_COPILOT_TOOLS,
-            system_instruction=build_admin_copilot_system_instruction(today_date, staff_hotel_name, staff_hotel_id)
+            system_instruction=build_admin_copilot_system_instruction(
+                today_date,
+                staff_hotel_name,
+                staff_hotel_id,
+                user_roles=user_roles,
+                user_position=user_pos
+            )
         )
 
         formatted_history = []
@@ -823,10 +866,11 @@ async def admin_chat_endpoint(request: AdminChatRequest):
 
         chat = model.start_chat(history=formatted_history, enable_automatic_function_calling=True)
 
-        user_input_prompt = f"""[YÊU CẦU NGHIỆP VỤ TỪ QUẢN TRỊ VIÊN / NHÂN VIÊN]
+        user_input_prompt = f"""[YÊU CẦU NGHIỆP VỤ TỪ NỘI BỘ KHÁCH SẠN]
 Hôm nay là ngày: {today_date}.
 Chi nhánh nhân viên đang làm việc: {staff_hotel_name} (ID: {staff_hotel_id}).
-Tin nhắn của Quản trị viên: {request.message}"""
+Chức vụ người gửi: {user_pos} (Vai trò hệ thống: {', '.join(user_roles) if user_roles else 'Chưa xác định'}).
+Tin nhắn từ người dùng: {request.message}"""
 
         reply_text = ""
         for attempt in range(3):
