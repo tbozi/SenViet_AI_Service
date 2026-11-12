@@ -91,6 +91,7 @@ def _find_matching_hotel(cur, branch_keyword: str = ""):
         (["da lat", "dl"], "da lat"),
         (["go cong", "gc"], "go cong"),
         (["an nhon", "an nhơn", "an"], "an nhon"),
+        (["quy nhon", "quy nhơn", "qn", "ghenh rang"], "quy nhon"),
     ]
     for keywords, target in alias_map:
         if any(k in kw for k in keywords):
@@ -750,6 +751,7 @@ HOTEL_ID_TO_NAME = {
     5: "Sen Việt Đà Lạt",
     6: "Sen Việt Gò Công",
     7: "Sen Việt An Nhơn",
+    8: "Sen Việt Quy Nhơn",
 }
 
 # ==================== STRICT SYSTEM INSTRUCTION ====================

@@ -689,10 +689,17 @@ def update_guest_info(name: str, phone: str, email: str) -> str:
 
 
 def select_room_and_services(room_type_id: str, room_qty: int, service_ids: list) -> str:
-
-
-
     """Khách hàng chốt loại phòng và số lượng phòng cùng các dịch vụ đi kèm."""
+    sid = current_session_id.get()
+    if sid:
+        st = state_manager.get_state(sid)
+        if not getattr(st, "isAuthenticated", False):
+            return json.dumps({
+                "status": "error",
+                "code": "LOGIN_REQUIRED",
+                "message": "CHÍNH SÁCH KHÁCH VÃNG LAI: Khách hàng hiện chưa đăng nhập tài khoản (isAuthenticated = False). Theo quy định của hệ thống Sen Việt Luxury, khách vãng lai chỉ được hỏi thăm thông tin, tra cứu phòng trống, giá phòng, dịch vụ và ưu đãi. Để tiến hành giữ chỗ hoặc đặt phòng thực tế, bạn BẮT BUỘC phải lịch sự mời khách hàng bấm nút [Đăng nhập] ở góc trên bên phải màn hình (hoặc bấm vào nút Đặt phòng trên thẻ để chuyển sang trang Đăng nhập) rồi mới tiếp tục đặt phòng!"
+            }, ensure_ascii=False)
+
 
 
 
@@ -1531,6 +1538,15 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
 
 def confirm_booking() -> str:
     """Xác nhận đặt phòng từ khách hàng. Bắt buộc gọi khi khách hàng đã xem tóm tắt thông tin đơn phòng và nói 'xác nhận', 'đồng ý', 'chốt đơn', 'ok đặt' hoặc bấm nút xác nhận đặt phòng."""
+    sid = current_session_id.get()
+    if sid:
+        st = state_manager.get_state(sid)
+        if not getattr(st, "isAuthenticated", False):
+            return json.dumps({
+                "status": "error",
+                "code": "LOGIN_REQUIRED",
+                "message": "CHÍNH SÁCH KHÁCH VÃNG LAI: Khách hàng hiện chưa đăng nhập tài khoản! Vui lòng lịch sự yêu cầu khách hàng Đăng nhập tài khoản trên website trước khi xác nhận giữ phòng."
+            }, ensure_ascii=False)
     _update_state({"isConfirmed": True, "currentStep": "CONFIRM_BOOKING"})
     return json.dumps({
         "status": "success",
@@ -1574,6 +1590,14 @@ def create_booking(payment_method: str) -> str:
 
 
         state = state_manager.get_state(sid)
+
+        # GUARD: Chính sách khách vãng lai - bắt buộc đăng nhập mới được đặt phòng!
+        if not getattr(state, "isAuthenticated", False):
+            return json.dumps({
+                "status": "error",
+                "code": "LOGIN_REQUIRED",
+                "message": "KHÔNG THỂ TẠO BOOKING VÌ KHÁCH HÀNG CHƯA ĐĂNG NHẬP (Khách vãng lai)! Vui lòng thông báo lịch sự: Quý khách vui lòng Đăng nhập tài khoản trên website Sen Việt Luxury để tiếp tục giữ phòng và nhận mã thanh toán QR nhé ạ!"
+            }, ensure_ascii=False)
 
         # GUARD: Bắt buộc khách hàng phải xác nhận trước khi tạo booking!
         if not getattr(state, "isConfirmed", False):

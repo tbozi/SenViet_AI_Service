@@ -30,6 +30,7 @@ class BookingState(BaseModel):
     amountToPay: Optional[float] = None
     cardAction: Optional[str] = None
     isConfirmed: bool = False
+    isAuthenticated: bool = False
 
 class StateManager:
     def __init__(self):

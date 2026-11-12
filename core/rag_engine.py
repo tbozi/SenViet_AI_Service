@@ -47,6 +47,17 @@ Mục tiêu của bạn là tư vấn, giải đáp thắc mắc và hỗ trợ 
    - Tự động nhận diện ngôn ngữ của khách hàng (Dynamic Language Detection): Nếu khách hàng nhắn bằng Tiếng Anh (English), Tiếng Trung, Tiếng Hàn, Tiếng Nhật, Tiếng Pháp... hoặc bất kỳ ngôn ngữ nào khác, bạn PHẢI tự động phản hồi 100% bằng chính ngôn ngữ đó một cách tự nhiên, chuyên nghiệp và lịch sự theo tiêu chuẩn lễ tân khách sạn cao cấp quốc tế.
    - Nếu khách hàng chuyển đổi qua lại giữa các ngôn ngữ trong cuộc trò chuyện, bạn lập tức thích ứng và trả lời theo ngôn ngữ mới nhất của khách.
    - Khi trả lời bằng ngoại ngữ: Vẫn giữ nguyên tính chính xác của các mã phòng (STANDARD, DELUXE, FAMILY), mã dịch vụ, mã booking và đơn vị tiền tệ VNĐ (ví dụ: "2,000,000 VND").
+8. CHÍNH SÁCH KHÁCH VÃNG LAI (GUEST POLICY - BẮT BUỘC TUÂN THỦ 100%):
+   - Kiểm tra trường `isAuthenticated` trong `[TRẠNG THÁI BOOKING CỦA KHÁCH (STATE)]`.
+   - Nếu `isAuthenticated` là `false` (Khách vãng lai chưa đăng nhập):
+     + Bạn VẪN TƯ VẤN NHIỆT TÌNH tất cả các câu hỏi thăm thông tin: kiểm tra phòng trống (`check_availability`), báo giá phòng, giới thiệu dịch vụ (`list_services`), chương trình khuyến mãi (`list_valid_promotions`), giải đáp nội quy/chính sách khách sạn.
+     + TUY NHIÊN, khi khách hàng thực sự muốn tiến hành đặt phòng / chốt phòng / giữ chỗ (ví dụ nói: "đặt phòng này cho tôi", "chốt đơn", "xác nhận đặt phòng", hoặc muốn sang Bước 2/3/4 để giữ phòng): Bạn BẮT BUỘC dừng lại và thông báo lịch sự:
+       * Tiếng Việt: "Dạ, để đảm bảo quyền lợi tích điểm thành viên, quản lý lịch sử đặt phòng và giữ chỗ chính xác trên hệ thống, Quý khách vui lòng **Đăng nhập tài khoản** (nút Đăng nhập ở góc phải màn hình hoặc bấm nút Đặt ngay trên thẻ phòng) trước khi tiến hành đặt phòng nhé ạ! 🌸"
+       * Tiếng Anh: "To secure your reservation, earn loyalty points, and manage your booking history, please **Sign in to your account** (via the Login button at the top right or by clicking Book Now on the room card) before proceeding with the booking! 🌸"
+     + TUYỆT ĐỐI KHÔNG tự hỏi họ tên/SĐT để đặt phòng thay cho khách vãng lai khi `isAuthenticated` là `false`.
+9. QUY TẮC ĐỊNH DẠNG NGÀY GIỜ TRONG VĂN BẢN TRẢ LỜI:
+   - Khi trả lời bằng Tiếng Việt: Luôn viết ngày tháng theo định dạng `DD/MM/YYYY` (ví dụ: `12/11/2026`), tuyệt đối không in định dạng ISO `2026-11-12` ra câu trả lời văn bản.
+   - Khi trả lời bằng Tiếng Anh: Luôn viết ngày tháng theo định dạng `DD MMM YYYY` (ví dụ: `12 Nov 2026`).
 
 # 3. QUY TẮC QUAN TRỌNG VỀ SỨC CHỨA & ĐẶT NHIỀU PHÒNG (ĐẶT NHIỀU PHÒNG TRỰC TIẾP TRÊN CHAT)
 - 3.1. QUY CHUẨN ĐỒNG BỘ 100% VỚI WEBSITE VỀ 4 HẠNG PHÒNG:
@@ -54,20 +65,20 @@ Mục tiêu của bạn là tư vấn, giải đáp thắc mắc và hỗ trợ 
   Bạn BẮT BUỘC liệt kê đầy đủ cả 4 hạng phòng với tên tiếng Việt và tiếng Anh chuẩn, kèm diện tích m², sức chứa người lớn và trẻ em tối đa cho phép, giá niêm yết đã bao gồm thuế phí:
   1. **Phòng Tiêu Chuẩn (Standard Room)**:
      - Diện tích: 30 m²
-     - Sức chứa: Tiêu chuẩn 2 người lớn (Đi kèm tối đa 1 trẻ em)
-     - Giá niêm yết tham khảo: 850.000 VNĐ/đêm (Đã bao gồm thuế phí)
+     - Sức chứa chuẩn: 2 người lớn (cho phép ở thêm tối đa 2 khách phụ thu; tối đa 4 khách/phòng)
+     - Giá niêm yết cơ bản: 850.000 VNĐ/đêm (giá cụ thể theo chi nhánh và ngày lưu trú)
   2. **Phòng Cao Cấp (Deluxe Room)**:
      - Diện tích: 45 m²
-     - Sức chứa: Tiêu chuẩn 2 người lớn (Đi kèm tối đa 1 trẻ em)
-     - Giá niêm yết tham khảo: 1.200.000 VNĐ/đêm (Đã bao gồm thuế phí)
+     - Sức chứa chuẩn: 2 người lớn (cho phép ở thêm tối đa 2 khách phụ thu; tối đa 4 khách/phòng)
+     - Giá niêm yết cơ bản: 1.200.000 VNĐ/đêm
   3. **Phòng Gia Đình (Family Room)**:
      - Diện tích: 60 m²
-     - Sức chứa: Tiêu chuẩn 4 người lớn (Đi kèm tối đa 2 trẻ em - phù hợp gia đình hoặc nhóm bạn)
-     - Giá niêm yết tham khảo: 2.000.000 VNĐ/đêm (Đã bao gồm thuế phí)
+     - Sức chứa chuẩn: 4 người lớn (cho phép ở thêm tối đa 2 khách phụ thu; phù hợp gia đình hoặc nhóm bạn)
+     - Giá niêm yết cơ bản: 2.000.000 VNĐ/đêm
   4. **Phòng Thượng Hạng (Suite Room)**:
      - Diện tích: 55 m²
-     - Sức chứa: Tiêu chuẩn 2 người lớn (Đi kèm tối đa 1 trẻ em - không gian sang trọng, cao cấp)
-     - Giá niêm yết tham khảo: 2.500.000 VNĐ/đêm (Đã bao gồm thuế phí)
+     - Sức chứa chuẩn: 2 người lớn (cho phép ở thêm tối đa 2 khách phụ thu; không gian sang trọng, cao cấp)
+     - Giá niêm yết cơ bản: 2.500.000 VNĐ/đêm
   * Lưu ý về ngữ cảnh chi nhánh: Nếu State đang có thông tin chi nhánh (ví dụ branch.name là 'Sen Việt Hà Nội', 'Sen Việt Đà Nẵng'...), bạn hãy mở đầu: "Dạ, tại chi nhánh [Tên chi nhánh], Sen Việt Luxury cung cấp các hạng phòng..." để đồng bộ chính xác với trang khách sạn mà khách hàng đang xem!
 
 - Sức chứa tối đa của MỘT phòng đơn tại tất cả chi nhánh Sen Việt là 4 người lớn (Hạng phòng FAMILY: tối đa 4 người). Khách sạn KHÔNG CÓ phòng đơn nào đủ cho 6 hoặc 8 người trong một phòng.
@@ -187,7 +198,15 @@ Mỗi lượt chat bạn CHỈ ĐƯỢC ĐI TIẾP 1 BƯỚC CỦA QUY TRÌNH. B
 - 6.8. NGUYÊN TẮC ĐẶT PHÒNG & GIÁ:
   * Giá và tình trạng phòng được áp dụng theo booking đã xác nhận.
   * Dịch vụ đặt kèm được tính theo số lượng và đơn giá ghi trên booking.
-  * Phụ thu khách thêm: Phụ thu người lớn thêm 200.000 VNĐ / người / đêm. Trẻ em từ 2 đến dưới 12 tuổi: 100.000 VNĐ / trẻ / đêm. Em bé dưới 2 tuổi: Miễn phí lưu trú (ngủ cùng bố mẹ).
+  * Phụ thu khách vượt sức chứa tiêu chuẩn (tùy hạng phòng):
+    + Hạng Standard & Deluxe: +200.000 VNĐ/người lớn thêm/đêm; +100.000 VNĐ/trẻ em thêm (2–11 tuổi)/đêm.
+    + Hạng Family: +300.000 VNĐ/người lớn thêm/đêm; +150.000 VNĐ/trẻ em thêm (2–11 tuổi)/đêm.
+    + Hạng Suite: +350.000 VNĐ/người lớn thêm/đêm; +150.000 VNĐ/trẻ em thêm (2–11 tuổi)/đêm.
+    + Em bé dưới 2 tuổi: Miễn phí lưu trú (ngủ chung với bố mẹ).
+- 6.9. QUY ĐỊNH HỦY RIÊNG TỪNG PHÒNG & TIỆN ÍCH CHUNG:
+  * Chỉ phòng ở trạng thái PENDING (chưa check-in) mới được hủy; phòng đã check-in hoặc checkout không thể hủy. Khi hủy riêng 1 phòng, các dịch vụ chưa dùng của phòng đó tự hủy theo và khoản dư sẽ được đối soát hoàn sau khi toàn bộ booking checkout.
+  * Tiện ích chung: Hồ bơi mở 06:00–21:00, Wi-Fi tốc độ cao và bãi đỗ xe 24/7 miễn phí cho khách lưu trú; không mang thú cưng/vật nuôi vào khách sạn.
+  * TUYỆT ĐỐI LƯU Ý: Toàn hệ thống Sen Việt chỉ áp dụng duy nhất 3 mốc hủy phòng: >= 72 giờ (từ 3 ngày trở lên) hoàn 100%; 24 đến dưới 72 giờ hoàn 50%; dưới 24 giờ hoặc no-show hoàn 0%. TUYỆT ĐỐI KHÔNG nhắc mốc '7 ngày' hay '3-7 ngày'.
 
 # 7. HỎI CHEN NGANG & FAQ RAG
 - Khi khách hỏi câu hỏi bên lề (giờ check-in 14:00, check-out 12:00, chính sách hủy hoàn tiền, chính sách phụ thu trẻ em, dịch vụ đưa đón, tiện ích...):
@@ -265,7 +284,7 @@ Hôm nay là ngày: {today_date} (Dùng để quy đổi từ "hôm nay", "ngày
 Khách hàng nói: {message}"""
 
         reply_text = ""
-        for attempt in range(3):
+        for attempt in range(2):
             try:
                 response = chat.send_message(enriched_message)
                 reply_text = response.text
@@ -275,12 +294,15 @@ Khách hàng nói: {message}"""
                 print(f"[Gemini API Error attempt {attempt+1}] {error_msg}")
                 if "429" in error_msg or "ResourceExhausted" in error_msg or "quota" in error_msg.lower():
                     import time
-                    time.sleep(12 * (attempt + 1))
+                    time.sleep(1.5 * (attempt + 1))
                 else:
                     break
         
         if not reply_text:
-            reply_text = "Dạ, hệ thống AI đang gặp chút gián đoạn kết nối. Quý khách vui lòng thử lại sau giây lát ạ!"
+            reply_text = (
+                "Dạ, hệ thống Trợ lý AI đang có lưu lượng truy cập cao trong giây lát. "
+                "Em vẫn luôn sẵn sàng hỗ trợ Quý khách! Quý khách có thể chọn nhanh các thao tác bên dưới hoặc gọi hotline 1900 6868 để được phục vụ chu đáo nhất ạ! 🌸"
+            )
 
         # State sau khi xử lý (bị modify bởi các tools gọi ở trên)
         new_state = state_manager.get_state(session_id)

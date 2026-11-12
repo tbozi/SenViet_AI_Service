@@ -39,6 +39,7 @@ class ChatRequest(BaseModel):
     hotelId: Optional[int] = Field(None, description="ID chi nhánh khách sạn khách đang xem")
 
     branchName: Optional[str] = Field(None, description="Tên chi nhánh khách sạn khách đang xem")
+    userLanguage: Optional[str] = Field("vi", description="Ngôn ngữ hiện tại trên giao diện (vi/en)")
 
 
 
@@ -143,7 +144,9 @@ async def chat_endpoint(request: ChatRequest):
 
 
 
-    # Tự động đồng bộ thông tin khách hàng đã đăng nhập (HP-03)
+    # Tự động đồng bộ thông tin khách hàng đã đăng nhập (HP-03) & Chính sách khách vãng lai
+    is_logged_in = bool(request.userInfo and (request.userInfo.get("email") or request.userInfo.get("phone") or request.userInfo.get("name")))
+    state_manager.update_state(session_id, {"isAuthenticated": is_logged_in})
 
     if request.userInfo:
 
@@ -362,6 +365,32 @@ async def chat_endpoint(request: ChatRequest):
     
 
     try:
+        # Tầng 7: Semantic Cache & Fast-Path Router (Phản hồi <15ms cho các câu hỏi thường gặp)
+        from core.semantic_cache import check_semantic_cache
+        cached_result = check_semantic_cache(request.message, user_language=request.userLanguage)
+        if cached_result:
+            reply_text = cached_result["reply"]
+            current_state = state_manager.get_state(session_id).model_dump()
+            try:
+                save_chat_turn(
+                    session_id=session_id,
+                    user_message=request.message,
+                    bot_reply=reply_text,
+                    state=current_state
+                )
+            except Exception as db_err:
+                print(f"[Warning] Lưu lịch sử chat thất bại: {db_err}")
+
+            return ApiResponse(
+                code=1000,
+                message="Success",
+                result=ChatResult(
+                    reply=reply_text,
+                    sessionId=session_id,
+                    state=current_state,
+                    ragMetrics={"source": "SEMANTIC_CACHE", "intent": cached_result.get("intent")}
+                )
+            )
 
         history_dicts = [{"role": h.role, "content": h.content} for h in (request.history or [])]
 
