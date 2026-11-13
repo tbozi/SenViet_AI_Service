@@ -3,7 +3,7 @@ import sys
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from config.settings import settings
-from routers import chat, ingest, staff_ai, admin_ai
+from routers import chat, ingest, staff_ai, admin_ai, translate
 from core.database import fetch_hotel_knowledge
 from core.vector_store import vector_store
 
@@ -65,6 +65,7 @@ app.include_router(chat.router)
 app.include_router(ingest.router)
 app.include_router(staff_ai.router)
 app.include_router(admin_ai.router)
+app.include_router(translate.router)
 
 @app.post("/ai/chat", response_model=chat.ApiResponse, summary="Gửi tin nhắn chat tới AI (Root /ai/chat)")
 async def root_ai_chat(request: chat.ChatRequest):

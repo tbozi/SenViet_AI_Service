@@ -855,6 +855,37 @@ def apply_promotion(promo_code: str) -> str:
 
 
 
+    # Kiểm tra xem khách hàng hiện tại đã từng dùng mã này chưa
+    try:
+        from core.state_manager import state_manager
+        from core.context import current_session_id
+        sid = current_session_id.get()
+        st = state_manager.get_state(sid) if sid else None
+        cust_id = getattr(st, "customerId", None) if st else None
+        if cust_id:
+            conn_chk = get_db_connection()
+            cur_chk = conn_chk.cursor()
+            cur_chk.execute("""
+                SELECT 1
+                FROM user_promotion_usages u
+                LEFT JOIN bookings b ON u.booking_id = b.id
+                WHERE u.customer_id = %s
+                  AND UPPER(u.promotion_code) = %s
+                  AND (b.booking_status IS NULL OR b.booking_status NOT IN ('CANCELLED', 'AUTO_CANCELLED'))
+                LIMIT 1
+            """, (cust_id, code_clean))
+            already_used = cur_chk.fetchone()
+            cur_chk.close()
+            conn_chk.close()
+            if already_used:
+                return json.dumps({
+                    "status": "error",
+                    "valid": False,
+                    "message": f"Bạn đã sử dụng mã ưu đãi '{code_clean}' cho một đơn đặt phòng trước đó rồi. Mỗi khách hàng chỉ được áp dụng mã này 1 lần."
+                }, ensure_ascii=False)
+    except Exception as chk_err:
+        print(f"[apply_promotion] Usage check warning: {chk_err}")
+
     # Cho phép mã thử nghiệm DEMO2K
 
 
@@ -2247,7 +2278,7 @@ def create_payment_qr(booking_id: str, amount: float) -> str:
         signature = hmac.new(checksum_key.encode(), sorted_data.encode(), hashlib.sha256).hexdigest()
 
         payload = {
-            "orderCode": order_code,
+            "orderCode": int(order_code) if str(order_code).isdigit() else order_code,
             "amount": int_amount,
             "description": description,
             "returnUrl": return_url,
@@ -2276,9 +2307,10 @@ def create_payment_qr(booking_id: str, amount: float) -> str:
             print(f"[PayOS API Exception] {e}")
 
     if not qr_code:
-        # Fallback QR if PayOS offline
-        qr_code = f"https://img.vietqr.io/image/MB-6172155164659-compact2.png?amount={int_amount}&addInfo={booking_id}&accountName=HUYNH+VAN+HIEU"
-        checkout_url = qr_code
+        return json.dumps({
+            "status": "error",
+            "message": "Không thể tạo mã QR PayOS từ cổng thanh toán. Vui lòng kiểm tra cấu hình PayOS hoặc đảm bảo số tiền >= 2.000 VNĐ."
+        }, ensure_ascii=False)
 
     _update_state({
         "currentStep": "PAYMENT_PROCESSING",
