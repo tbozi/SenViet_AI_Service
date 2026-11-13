@@ -3,7 +3,7 @@ import sys
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from config.settings import settings
-from routers import chat, ingest, staff_ai, admin_ai, translate
+from routers import chat, ingest, staff_ai, admin_ai, translate, admin_cms
 from core.database import fetch_hotel_knowledge
 from core.vector_store import vector_store
 
@@ -29,9 +29,11 @@ async def lifespan(app: FastAPI):
         count = vector_store.index_documents(docs)
         print(f"[+] Đã hoàn tất nạp {count} tài liệu vào Vector Database thành công!")
     
-    # Khởi tạo bảng lưu lịch sử chat
+    # Khởi tạo bảng lưu lịch sử chat & AI CMS
     from core.chat_history import init_chat_tables
+    from core.bot_settings import init_ai_cms_tables
     init_chat_tables()
+    init_ai_cms_tables()
     
     yield
     print("[*] Dừng dịch vụ AI...")
@@ -65,6 +67,7 @@ app.include_router(chat.router)
 app.include_router(ingest.router)
 app.include_router(staff_ai.router)
 app.include_router(admin_ai.router)
+app.include_router(admin_cms.router)
 app.include_router(translate.router)
 
 @app.post("/ai/chat", response_model=chat.ApiResponse, summary="Gửi tin nhắn chat tới AI (Root /ai/chat)")

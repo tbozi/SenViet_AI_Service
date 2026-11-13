@@ -51,6 +51,8 @@ class ChatResult(BaseModel):
 
     state: Optional[Dict[str, Any]] = Field(None, description="Booking State hiện tại (dùng để render UI)")
 
+    quickReplies: Optional[List[str]] = Field(None, description="Các nút gợi ý trả lời nhanh theo ngữ cảnh")
+
     ragMetrics: Optional[Dict[str, Any]] = Field(None, description="Chỉ số hiệu năng RAG")
 
 
@@ -394,11 +396,17 @@ async def chat_endpoint(request: ChatRequest):
 
         history_dicts = [{"role": h.role, "content": h.content} for h in (request.history or [])]
 
-        rag_output = rag_engine.generate_response(message=request.message, history=history_dicts)
+        rag_output = rag_engine.generate_response(
+            message=request.message,
+            history=history_dicts,
+            user_language=request.userLanguage or "vi",
+        )
 
         reply_text = rag_output.get("reply", "")
 
         current_state = rag_output.get("state")
+
+        quick_replies = rag_output.get("quickReplies")
 
         
 
@@ -437,6 +445,8 @@ async def chat_endpoint(request: ChatRequest):
                 sessionId=session_id,
 
                 state=current_state,
+
+                quickReplies=quick_replies,
 
                 ragMetrics={
 

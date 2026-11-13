@@ -6,6 +6,12 @@ from core.clock import get_current_date
 from core.vector_store import vector_store
 from core.state_manager import state_manager
 from core.context import current_session_id
+from core.bot_settings import (
+    get_bot_settings,
+    build_consultative_instruction,
+    extract_chips_and_clean_reply,
+    log_consultation_event,
+)
 from core.tools import (
     list_branches,
     check_availability,
@@ -249,11 +255,13 @@ class RAGEngine:
             system_instruction=build_system_instruction(get_current_date())
         )
 
-    def generate_response(self, message: str, history: list = None) -> dict:
+    def generate_response(self, message: str, history: list = None, user_language: str = "vi") -> dict:
         session_id = current_session_id.get() or "default_session"
         current_session_id.set(session_id)
         state_manager.update_state(session_id, {"cardAction": None})
         state = state_manager.get_state(session_id)
+        bot_cfg = get_bot_settings()
+        consultative_guide = build_consultative_instruction(bot_cfg, user_language)
         
         # 1. Retrieval
         results = vector_store.similarity_search(query=message, k=settings.TOP_K_RESULTS)
@@ -271,8 +279,10 @@ class RAGEngine:
         
         chat = self.model.start_chat(history=formatted_history, enable_automatic_function_calling=True)
         
-        # Truyền State vào prompt
-        enriched_message = f"""[TRẠNG THÁI BOOKING CỦA KHÁCH (STATE)]
+        # Truyền State + Consultative AI config vào prompt
+        enriched_message = f"""{consultative_guide}
+
+[TRẠNG THÁI BOOKING CỦA KHÁCH (STATE)]
 {json.dumps(state.model_dump(), ensure_ascii=False, indent=2)}
 
 [NGỮ CẢNH HỆ THỐNG FAQ (Dùng để trả lời câu hỏi bên lề nếu có)]
@@ -284,9 +294,10 @@ Hôm nay là ngày: {today_date} (Dùng để quy đổi từ "hôm nay", "ngày
 Khách hàng nói: {message}"""
 
         reply_text = ""
+        gen_config = genai.GenerationConfig(temperature=float(bot_cfg.get("temperature", 0.3)))
         for attempt in range(2):
             try:
-                response = chat.send_message(enriched_message)
+                response = chat.send_message(enriched_message, generation_config=gen_config)
                 reply_text = response.text
                 break
             except Exception as e:
@@ -306,11 +317,15 @@ Khách hàng nói: {message}"""
 
         # State sau khi xử lý (bị modify bởi các tools gọi ở trên)
         new_state = state_manager.get_state(session_id)
+        new_state_dict = new_state.model_dump()
+        clean_reply, quick_replies = extract_chips_and_clean_reply(reply_text, new_state_dict, user_language)
+        log_consultation_event(session_id, message, clean_reply, new_state_dict)
 
         # Trả về reply_text và state (sẽ đc router biến thành ui_components)
         return {
-            "reply": reply_text,
-            "state": new_state.model_dump(),
+            "reply": clean_reply,
+            "state": new_state_dict,
+            "quickReplies": quick_replies,
             "retrieved_documents_count": len(valid_docs),
             "top_match_score": valid_docs[0]["score"] if valid_docs else 0.0,
             "retrieved_sources": list(set([d["metadata"].get("hotel_name", "Chung") for d in valid_docs]))
