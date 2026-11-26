@@ -1,3 +1,4 @@
+import asyncio
 import contextvars
 import json
 import uuid
@@ -60,22 +61,31 @@ def _find_matching_hotel(cur, branch_keyword: str = ""):
         return None
 
     ctx = current_staff_branch_context.get()
-    default_hotel_id = ctx.get("hotel_id", 3)
-    default_hotel_name = ctx.get("hotel_name", "Sen Việt Đà Nẵng")
+    default_hotel_id = ctx.get("hotel_id")
+    default_hotel_name = ctx.get("hotel_name", "")
+
+    kw = _clean_vn(branch_keyword)
+
+    # Nếu Super Admin đang ở chế độ Toàn hệ thống và hỏi chung chung -> trả None để tổng hợp toàn chuỗi
+    if any(k in kw for k in ["toan he thong", "toan chuoi", "tat ca chi nhanh", "all branches"]):
+        return None
 
     if not branch_keyword or not branch_keyword.strip():
+        if default_hotel_id is None:
+            return None
         for h in hotels:
             if h[0] == default_hotel_id or _clean_vn(default_hotel_name) in _clean_vn(h[1]):
                 return h
         return hotels[0]
 
-    kw = _clean_vn(branch_keyword)
-
     # Nếu người dùng hỏi chung chung về "hiện tại", "ở đây", "chúng ta", "chi nhánh này"
     if any(k in kw for k in ["hien tai", "dang lam", "cua toi", "chung ta", "o day", "nay"]):
+        if default_hotel_id is None:
+            return None
         for h in hotels:
             if h[0] == default_hotel_id or _clean_vn(default_hotel_name) in _clean_vn(h[1]):
                 return h
+        return hotels[0]
 
     for h in hotels:
         h_name = _clean_vn(h[1])
@@ -90,7 +100,7 @@ def _find_matching_hotel(cur, branch_keyword: str = ""):
         (["nha trang", "nt"], "nha trang"),
         (["da lat", "dl"], "da lat"),
         (["go cong", "gc"], "go cong"),
-        (["an nhon", "an nhơn", "an"], "an nhon"),
+        (["an nhon", "an nhơn"], "an nhon"),
         (["quy nhon", "quy nhơn", "qn", "ghenh rang"], "quy nhon"),
     ]
     for keywords, target in alias_map:
@@ -99,6 +109,8 @@ def _find_matching_hotel(cur, branch_keyword: str = ""):
                 if target in _clean_vn(h[1]):
                     return h
 
+    if default_hotel_id is None:
+        return None
     # Mặc định về đúng chi nhánh nhân viên đang làm việc thay vì Sài Gòn
     for h in hotels:
         if h[0] == default_hotel_id or _clean_vn(default_hotel_name) in _clean_vn(h[1]):
@@ -377,8 +389,54 @@ def get_revenue_and_occupancy_report(branch_keyword: str = "") -> str:
         conn = get_db_connection()
         cur = conn.cursor()
         hotel_row = _find_matching_hotel(cur, branch_keyword)
-        h_id = hotel_row[0] if hotel_row else 1
-        h_name = hotel_row[1] if hotel_row else "Sen Việt Sài Gòn"
+        if hotel_row is None:
+            # Tổng hợp toàn hệ thống (Super Admin)
+            cur.execute("SELECT COUNT(*) FROM rooms")
+            total_rooms = cur.fetchone()[0] or 0
+            cur.execute("""
+                SELECT COUNT(b.booking_id),
+                       COALESCE(SUM(o.paid_amount), 0),
+                       COALESCE(SUM(o.total_amount), 0)
+                FROM bookings b
+                LEFT JOIN orders o ON b.order_id = o.order_id
+            """)
+            b_count, paid_rev, total_rev = cur.fetchone()
+            cur.execute("""
+                SELECT COUNT(DISTINCT bd.room_id)
+                FROM booking_details bd
+                WHERE bd.status IN ('CONFIRMED', 'IN_HOUSE', 'COMPLETED')
+            """)
+            active_rooms = cur.fetchone()[0] or 0
+            cur.execute("""
+                SELECT h.id, h.name, COUNT(b.booking_id), COALESCE(SUM(o.paid_amount), 0)
+                FROM hotels h
+                LEFT JOIN bookings b ON h.id = b.hotel_id
+                LEFT JOIN orders o ON b.order_id = o.order_id
+                GROUP BY h.id, h.name
+                ORDER BY h.id
+            """)
+            by_branch = [
+                {"hotel_id": r[0], "hotel_name": r[1], "bookings": r[2] or 0, "paid_revenue_vnd": float(r[3] or 0)}
+                for r in cur.fetchall()
+            ]
+            cur.close()
+            conn.close()
+            occupancy_pct = round((active_rooms / total_rooms) * 100, 1) if total_rooms > 0 else 0.0
+            return json.dumps({
+                "status": "success",
+                "scope": "ALL_BRANCHES",
+                "hotel_name": "Toàn hệ thống Sen Việt (8 chi nhánh)",
+                "total_rooms_in_chain": total_rooms,
+                "total_bookings_recorded": b_count,
+                "total_paid_revenue_vnd": float(paid_rev),
+                "total_order_amount_vnd": float(total_rev),
+                "current_occupied_or_booked_rooms": active_rooms,
+                "occupancy_rate_percent": f"{occupancy_pct}%",
+                "branches": by_branch,
+            }, ensure_ascii=False)
+
+        h_id = hotel_row[0]
+        h_name = hotel_row[1]
 
         # Tổng số phòng
         cur.execute("""
@@ -438,8 +496,54 @@ def get_customer_reviews_analysis(branch_keyword: str = "") -> str:
         conn = get_db_connection()
         cur = conn.cursor()
         hotel_row = _find_matching_hotel(cur, branch_keyword)
-        h_id = hotel_row[0] if hotel_row else 1
-        h_name = hotel_row[1] if hotel_row else "Sen Việt Sài Gòn"
+        if hotel_row is None:
+            # Tổng hợp toàn hệ thống (Super Admin)
+            cur.execute("SELECT COUNT(*) FROM rooms")
+            total_rooms = cur.fetchone()[0] or 0
+            cur.execute("""
+                SELECT COUNT(b.booking_id),
+                       COALESCE(SUM(o.paid_amount), 0),
+                       COALESCE(SUM(o.total_amount), 0)
+                FROM bookings b
+                LEFT JOIN orders o ON b.order_id = o.order_id
+            """)
+            b_count, paid_rev, total_rev = cur.fetchone()
+            cur.execute("""
+                SELECT COUNT(DISTINCT bd.room_id)
+                FROM booking_details bd
+                WHERE bd.status IN ('CONFIRMED', 'IN_HOUSE', 'COMPLETED')
+            """)
+            active_rooms = cur.fetchone()[0] or 0
+            cur.execute("""
+                SELECT h.id, h.name, COUNT(b.booking_id), COALESCE(SUM(o.paid_amount), 0)
+                FROM hotels h
+                LEFT JOIN bookings b ON h.id = b.hotel_id
+                LEFT JOIN orders o ON b.order_id = o.order_id
+                GROUP BY h.id, h.name
+                ORDER BY h.id
+            """)
+            by_branch = [
+                {"hotel_id": r[0], "hotel_name": r[1], "bookings": r[2] or 0, "paid_revenue_vnd": float(r[3] or 0)}
+                for r in cur.fetchall()
+            ]
+            cur.close()
+            conn.close()
+            occupancy_pct = round((active_rooms / total_rooms) * 100, 1) if total_rooms > 0 else 0.0
+            return json.dumps({
+                "status": "success",
+                "scope": "ALL_BRANCHES",
+                "hotel_name": "Toàn hệ thống Sen Việt (8 chi nhánh)",
+                "total_rooms_in_chain": total_rooms,
+                "total_bookings_recorded": b_count,
+                "total_paid_revenue_vnd": float(paid_rev),
+                "total_order_amount_vnd": float(total_rev),
+                "current_occupied_or_booked_rooms": active_rooms,
+                "occupancy_rate_percent": f"{occupancy_pct}%",
+                "branches": by_branch,
+            }, ensure_ascii=False)
+
+        h_id = hotel_row[0]
+        h_name = hotel_row[1]
 
         cur.execute("""
             SELECT rating, title, comment, cleanliness_rating, service_rating, facilities_rating, location_rating
@@ -818,28 +922,36 @@ async def admin_chat_endpoint(request: AdminChatRequest):
     session_id = request.sessionId if request.sessionId and request.sessionId.strip() else str(uuid.uuid4())
     today_date = get_current_date()
 
-    staff_hotel_id = request.hotelId
-    staff_hotel_name = request.hotelName
-    if staff_hotel_id and not staff_hotel_name:
-        try:
-            staff_hotel_name = HOTEL_ID_TO_NAME.get(int(staff_hotel_id))
-        except:
-            pass
-    if not staff_hotel_id and staff_hotel_name:
-        for hid, hname in HOTEL_ID_TO_NAME.items():
-            if _clean_vn(staff_hotel_name) in _clean_vn(hname):
-                staff_hotel_id = hid
-                break
-
-    try:
-        staff_hotel_id = int(staff_hotel_id) if staff_hotel_id else 3
-    except:
-        staff_hotel_id = 3
-    staff_hotel_name = staff_hotel_name or HOTEL_ID_TO_NAME.get(staff_hotel_id, "Sen Việt Đà Nẵng")
-
-    # Lưu context để các tools tự động truy xuất đúng chi nhánh và phân quyền này
     user_roles = request.roles or []
     user_pos = request.userRole or "Nhân viên"
+    is_super_admin = "ROLE_SUPER_ADMIN" in user_roles
+    is_manager = any(r in user_roles for r in ["ROLE_MANAGER", "ROLE_ADMIN", "ROLE_SUPER_ADMIN"])
+
+    staff_hotel_id = request.hotelId
+    staff_hotel_name = request.hotelName
+
+    if is_super_admin and not staff_hotel_id and (not staff_hotel_name or "toàn hệ thống" in _clean_vn(staff_hotel_name)):
+        staff_hotel_id = None
+        staff_hotel_name = "Toàn hệ thống Sen Việt"
+    else:
+        if staff_hotel_id and not staff_hotel_name:
+            try:
+                staff_hotel_name = HOTEL_ID_TO_NAME.get(int(staff_hotel_id))
+            except Exception:
+                pass
+        if not staff_hotel_id and staff_hotel_name:
+            for hid, hname in HOTEL_ID_TO_NAME.items():
+                if _clean_vn(staff_hotel_name) in _clean_vn(hname):
+                    staff_hotel_id = hid
+                    break
+
+        try:
+            staff_hotel_id = int(staff_hotel_id) if staff_hotel_id else 3
+        except Exception:
+            staff_hotel_id = 3
+        staff_hotel_name = staff_hotel_name or HOTEL_ID_TO_NAME.get(staff_hotel_id, "Sen Việt Đà Nẵng")
+
+    # Lưu context để các tools tự động truy xuất đúng chi nhánh và phân quyền này
     current_staff_branch_context.set({
         "hotel_id": staff_hotel_id,
         "hotel_name": staff_hotel_name,
@@ -847,14 +959,20 @@ async def admin_chat_endpoint(request: AdminChatRequest):
         "position": user_pos
     })
 
+    allowed_tools = (
+        ADMIN_COPILOT_TOOLS
+        if is_manager
+        else [t for t in ADMIN_COPILOT_TOOLS if t is not schedule_weekly_shifts_ai]
+    )
+
     try:
         model = genai.GenerativeModel(
             model_name=settings.GEMINI_MODEL,
-            tools=ADMIN_COPILOT_TOOLS,
+            tools=allowed_tools,
             system_instruction=build_admin_copilot_system_instruction(
                 today_date,
                 staff_hotel_name,
-                staff_hotel_id,
+                staff_hotel_id if staff_hotel_id is not None else "ALL",
                 user_roles=user_roles,
                 user_position=user_pos
             )
@@ -884,8 +1002,7 @@ Tin nhắn từ người dùng: {request.message}"""
                 error_msg = str(e)
                 print(f"[Admin Copilot Gemini attempt {attempt+1}] {error_msg}")
                 if "429" in error_msg or "ResourceExhausted" in error_msg or "quota" in error_msg.lower():
-                    import time
-                    time.sleep(10 * (attempt + 1))
+                    await asyncio.sleep(10 * (attempt + 1))
                 else:
                     break
 

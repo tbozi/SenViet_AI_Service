@@ -1375,54 +1375,19 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
 
 
         if state.services and len(state.services) > 0:
-
-
-
             conn = get_db_connection()
-
-
-
             cur = conn.cursor()
-
-
-
-            service_ids = tuple([s['id'] for s in state.services])
-
-
-
+            qty_by_id = {int(s['id']): max(1, int(s.get('quantity', 1))) for s in state.services}
+            service_ids = tuple(qty_by_id.keys())
             if len(service_ids) == 1:
-
-
-
-                cur.execute(f"SELECT price FROM services WHERE service_id = %s", (service_ids[0],))
-
-
-
+                cur.execute("SELECT service_id, price FROM services WHERE service_id = %s", (service_ids[0],))
             else:
-
-
-
-                cur.execute(f"SELECT price FROM services WHERE service_id IN {service_ids}")
-
-
-
-            prices = cur.fetchall()
-
-
-
+                cur.execute(f"SELECT service_id, price FROM services WHERE service_id IN {service_ids}")
+            rows = cur.fetchall()
             cur.close()
-
-
-
             conn.close()
-
-
-
-            for p in prices:
-
-
-
-                services_total += float(p[0]) * state.guests.get('adults', 1) * nights
+            for sid_val, price_val in rows:
+                services_total += float(price_val) * qty_by_id.get(int(sid_val), 1)
 
 
 
