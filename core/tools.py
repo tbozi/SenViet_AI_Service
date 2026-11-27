@@ -2379,3 +2379,87 @@ def get_booking(booking_id: str) -> str:
         }, ensure_ascii=False)
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
+
+
+def cancel_booking(booking_id: str = "", reason: str = "Khách hàng yêu cầu hủy qua Trợ lý AI") -> str:
+    """Hủy đơn đặt phòng thực tế trên hệ thống backend theo mã booking (hoặc đơn hiện tại trong session)."""
+    import urllib.request
+    import urllib.error
+    from core.state_manager import state_manager
+    from core.context import current_session_id
+
+    sid = current_session_id.get()
+    state = state_manager.get_state(sid) if sid else None
+    target_id = (booking_id or (state.bookingId if state else "") or "").strip()
+
+    if not target_id:
+        return json.dumps({
+            "status": "error",
+            "message": "Không tìm thấy mã đơn đặt phòng (bookingId) để hủy. Vui lòng hỏi lại khách mã đơn cần hủy hoặc kiểm tra mục Lịch sử đặt phòng."
+        }, ensure_ascii=False)
+
+    guest_info = (state.guestInfo if state and state.guestInfo else {}) or {}
+    payload = {
+        "bookingId": target_id,
+        "reason": (reason or "Khách hàng yêu cầu hủy qua Trợ lý AI").strip(),
+        "customerEmail": guest_info.get("email") or "",
+        "customerPhone": guest_info.get("phone") or "",
+    }
+
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:8081/api/internal/chatbot/cancel",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            res_data = json.loads(resp.read().decode("utf-8"))
+            if sid:
+                state_manager.update_state(sid, {
+                    "status": "CANCELLED",
+                    "currentStep": "CANCELLED",
+                    "cardAction": None,
+                    "qrUrl": None,
+                    "checkoutUrl": None,
+                    "orderCode": None,
+                    "amountToPay": None,
+                })
+            return json.dumps({
+                "status": "success",
+                "bookingId": target_id,
+                "message": f"Đã hủy thành công đơn đặt phòng #{target_id} trên hệ thống và hủy link thanh toán liên quan.",
+                "details": res_data,
+            }, ensure_ascii=False)
+    except urllib.error.HTTPError as http_err:
+        err_body = ""
+        try:
+            err_body = http_err.read().decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+        if "ALREADY_CANCELLED" in err_body or "already cancelled" in err_body.lower():
+            if sid:
+                state_manager.update_state(sid, {
+                    "status": "CANCELLED",
+                    "currentStep": "CANCELLED",
+                    "cardAction": None,
+                    "qrUrl": None,
+                    "checkoutUrl": None,
+                    "orderCode": None,
+                })
+            return json.dumps({
+                "status": "already_cancelled",
+                "bookingId": target_id,
+                "message": f"Đơn đặt phòng #{target_id} đã ở trạng thái đã hủy trên hệ thống rồi ạ."
+            }, ensure_ascii=False)
+        return json.dumps({
+            "status": "error",
+            "bookingId": target_id,
+            "message": f"Không thể hủy đơn #{target_id} trên hệ thống (HTTP {http_err.code}): {err_body or str(http_err)}"
+        }, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({
+            "status": "error",
+            "bookingId": target_id,
+            "message": f"Lỗi kết nối khi hủy đơn #{target_id}: {str(e)}"
+        }, ensure_ascii=False)

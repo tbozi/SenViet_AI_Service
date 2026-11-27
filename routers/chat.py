@@ -307,15 +307,11 @@ async def chat_endpoint(request: ChatRequest):
     msg_clean = request.message.lower().strip()
 
     reset_keywords = [
-
-        "đặt phòng mới", "dat phong moi", "đặt lại", "dat lai",
-
-        "làm lại", "lam lai", "hủy đơn", "huy don", "hủy đặt", "huy dat",
-
-        "bắt đầu lại", "bat dau lai", "từ đầu", "tu dau", "đặt lại từ đầu",
-
-        "chọn lại", "chon lai", "reset"
-
+        "đặt phòng mới", "dat phong moi",
+        "đặt lại từ đầu", "dat lai tu dau",
+        "làm lại từ đầu", "lam lai tu dau",
+        "bắt đầu lại", "bat dau lai",
+        "reset"
     ]
 
     if any(kw in msg_clean for kw in reset_keywords):
@@ -371,8 +367,13 @@ async def chat_endpoint(request: ChatRequest):
         from core.semantic_cache import check_semantic_cache
         cached_result = check_semantic_cache(request.message, user_language=request.userLanguage)
         if cached_result:
-            reply_text = cached_result["reply"]
+            from core.bot_settings import extract_chips_and_clean_reply
             current_state = state_manager.get_state(session_id).model_dump()
+            reply_text, cache_chips = extract_chips_and_clean_reply(
+                cached_result["reply"],
+                current_state,
+                request.userLanguage or "vi",
+            )
             try:
                 save_chat_turn(
                     session_id=session_id,
@@ -390,6 +391,7 @@ async def chat_endpoint(request: ChatRequest):
                     reply=reply_text,
                     sessionId=session_id,
                     state=current_state,
+                    quickReplies=cache_chips,
                     ragMetrics={"source": "SEMANTIC_CACHE", "intent": cached_result.get("intent")}
                 )
             )

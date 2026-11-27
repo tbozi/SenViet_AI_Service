@@ -667,18 +667,28 @@ def get_today_duty_roster(branch_keyword: str = "", query_date: str = "") -> str
 
         reception_shifts = []
         housekeeping_shifts = []
+        security_shifts = []
 
         for r in shift_rows:
+            s_lower = (r[0] or "").lower()
+            default_time = (
+                "06:00 – 14:00"
+                if "sáng" in s_lower
+                else ("22:00 – 06:00" if "đêm" in s_lower else "14:00 – 22:00")
+            )
             item = {
                 "shift_type": r[0],
-                "shift_time": r[1] or ("06:00 – 14:00" if "sáng" in r[0].lower() else "14:00 – 22:00"),
+                "shift_time": r[1] or default_time,
                 "employee_name": r[4] or "Chưa phân công",
                 "employee_id": r[5] or "N/A",
                 "task": r[3] or "Trực ca",
                 "phone": r[6] or ""
             }
-            if "lễ tân" in r[2].lower() or "rec" in r[2].lower():
+            role_lower = (r[2] or "").lower()
+            if "lễ tân" in role_lower or "rec" in role_lower:
                 reception_shifts.append(item)
+            elif "bảo vệ" in role_lower or "sec" in role_lower:
+                security_shifts.append(item)
             else:
                 housekeeping_shifts.append(item)
 
@@ -704,6 +714,7 @@ def get_today_duty_roster(branch_keyword: str = "", query_date: str = "") -> str
             "date": target_date_str,
             "reception_shifts": reception_shifts,
             "housekeeping_shifts": housekeeping_shifts,
+            "security_shifts": security_shifts,
             "approved_leaves_today": leaves
         }, ensure_ascii=False)
     except Exception as e:
@@ -778,13 +789,16 @@ def schedule_weekly_shifts_ai(hotel_id: int, week_start_date: str = "", requirem
                 "message": "Từ chối quyền hạn: Thao tác phân công và lưu lịch trực tuần vào hệ thống chỉ dành cho Quản lý chi nhánh (ROLE_MANAGER). Nhân viên/Lễ tân không có thẩm quyền thực hiện thao tác này."
             }, ensure_ascii=False)
 
+        target_hotel_id = int(hotel_id) if hotel_id else int(ctx.get("hotel_id") or 1)
         res = staff_scheduler.generate_schedule(
-            hotel_id=hotel_id,
+            hotel_id=target_hotel_id,
             week_start_str=week_start_date or None,
             user_prompt=requirements or None,
             save_to_db=True
         )
         return json.dumps({"status": "success", "schedule": res.model_dump()}, ensure_ascii=False)
+    except ValueError as ve:
+        return json.dumps({"status": "rejected", "message": str(ve)}, ensure_ascii=False)
     except Exception as e:
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
 
@@ -903,7 +917,7 @@ def build_admin_copilot_system_instruction(today_date: str, staff_hotel_name: st
 - **Tra cứu dịch vụ & khuyến mãi:** Gọi `get_hotel_services_and_promotions`.
 - **Tra cứu ca trực hôm nay:** Gọi `get_today_duty_roster`.
 - **Tra cứu lịch trực cả tuần:** Gọi `get_weekly_schedule_overview`.
-- **Xếp lịch tuần mới bằng AI:** Gọi `schedule_weekly_shifts_ai`.
+- **Xếp lịch tuần mới bằng AI:** BẮT BUỘC gọi tool `schedule_weekly_shifts_ai(hotel_id={staff_hotel_id}, ...)` (với `hotel_id` của chi nhánh hiện tại là `{staff_hotel_id}`) và CHỈ thông báo đã lưu khi tool trả về `status: "success"`. Tuyệt đối không tự bịa kết quả lưu lịch trực khi chưa gọi tool.
 - **Tra cứu danh bạ nhân sự:** Gọi `get_staff_directory`.
 
 # 3. THỜI GIAN HIỆN TẠI:

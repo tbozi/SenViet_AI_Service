@@ -257,34 +257,87 @@ def extract_chips_and_clean_reply(
     # Fallback ngữ cảnh thông minh nếu Gemini không tự sinh [CHIPS: ...]
     lower = reply_text.lower()
     is_en = user_language == "en"
-    card_action = (state or {}).get("cardAction")
+    st = state or {}
+    card_action = st.get("cardAction")
+    current_step = str(st.get("currentStep") or "").upper()
+    booking_status = str(st.get("status") or "").upper()
 
-    if card_action == "payos_payment":
-        return reply_text, []
+    if card_action == "SHOW_PAYOS_PAYMENT" or current_step == "PAYMENT_PROCESSING":
+        return reply_text, (
+            ["I have paid", "Check payment status", "Cancel booking"]
+            if is_en
+            else ["Tôi đã thanh toán", "Kiểm tra trạng thái đơn", "Hủy đơn đặt phòng"]
+        )
 
-    if any(k in lower for k in ["mục đích", "nghỉ dưỡng", "công tác", "gia đình", "nhu cầu", "purpose", "traveling"]):
+    if booking_status == "CONFIRMED" or current_step == "COMPLETED" or any(
+        k in lower for k in ["xác nhận thanh toán thành công", "đặt phòng thành công", "payment confirmed", "booking confirmed"]
+    ):
+        return reply_text, (
+            ["View booking history", "Book another room", "Check-in/out policy"]
+            if is_en
+            else ["Xem lịch sử đặt phòng", "Đặt thêm phòng khác", "Chính sách nhận/trả phòng"]
+        )
+
+    if booking_status == "CANCELLED" or current_step == "CANCELLED" or any(
+        k in lower for k in ["đã hủy thành công", "đã hủy đơn", "đơn đặt phòng đã bị hủy", "booking cancelled"]
+    ):
+        return reply_text, (
+            ["Book a new room", "Search another branch", "Current promotions"]
+            if is_en
+            else ["Đặt phòng mới", "Tìm phòng chi nhánh khác", "Ưu đãi hiện có"]
+        )
+
+    if any(k in lower for k in ["đăng nhập tài khoản", "sign in to your account", "please sign in"]):
+        return reply_text, (
+            ["Sign in now", "View available rooms", "Current promotions"]
+            if is_en
+            else ["Đăng nhập ngay", "Xem thêm phòng trống", "Ưu đãi hiện có"]
+        )
+
+    if any(k in lower for k in ["tóm tắt thông tin", "xác nhận đặt phòng", "xác nhận thông tin", "giữ chỗ", "confirm booking", "booking summary"]):
+        chips = (
+            ["Confirm booking", "Edit details", "Apply promo code", "Cancel booking"]
+            if is_en
+            else ["Xác nhận đặt phòng", "Chỉnh sửa thông tin", "Áp dụng mã ưu đãi", "Hủy đặt phòng"]
+        )
+    elif any(k in lower for k in ["mã ưu đãi", "mã khuyến mãi", "mã giảm giá", "voucher", "promo code", "discount code"]):
+        chips = (
+            ["No promo code", "View available promos", "Apply DEMO2K"]
+            if is_en
+            else ["Không có mã ưu đãi", "Xem mã giảm giá hiện có", "Áp dụng mã DEMO2K"]
+        )
+    elif any(k in lower for k in ["dịch vụ đi kèm", "đăng ký thêm dịch vụ", "thêm dịch vụ", "add-on service", "extra service"]):
+        chips = (
+            ["No, skip services", "Add breakfast buffet", "Add airport pickup", "View promo codes"]
+            if is_en
+            else ["Không, bỏ qua bước này", "Thêm Buffet sáng", "Thêm xe đưa đón sân bay", "Xem mã ưu đãi"]
+        )
+    elif any(k in lower for k in ["phương thức thanh toán", "thanh toán tại khách sạn", "thanh toán tại quầy", "payment method", "payos"]):
+        chips = (
+            ["Pay via QR (PayOS)", "Pay at hotel", "Edit details"]
+            if is_en
+            else ["Thanh toán QR (PayOS)", "Thanh toán tại khách sạn", "Chỉnh sửa thông tin"]
+        )
+    elif card_action == "SHOW_ROOM_OPTIONS" or (
+        any(k in lower for k in ["standard", "deluxe", "suite", "family"])
+        and any(k in lower for k in ["chọn", "hạng phòng", "trống", "available", "choose"])
+    ):
+        chips = (
+            ["Select Standard Room", "Select Deluxe Room", "Select Family Room", "Select Suite Room"]
+            if is_en
+            else ["Chọn phòng Standard", "Chọn phòng Deluxe", "Chọn phòng Family", "Chọn phòng Suite"]
+        )
+    elif any(k in lower for k in ["mục đích", "nghỉ dưỡng", "công tác", "nhu cầu", "purpose", "traveling"]):
         chips = (
             ["Family vacation", "Quiet business trip", "Romantic getaway", "Budget friendly"]
             if is_en
             else ["Nghỉ dưỡng gia đình", "Công tác yên tĩnh", "Cặp đôi lãng mạn", "Tiết kiệm chi phí"]
         )
-    elif any(k in lower for k in ["chi nhánh", "thành phố", "đà nẵng", "sài gòn", "hà nội", "branch", "location"]):
+    elif any(k in lower for k in ["chi nhánh nào", "thành phố nào", "chọn chi nhánh", "which branch", "which city"]):
         chips = (
             ["Sen Viet Sai Gon", "Sen Viet Da Nang", "Sen Viet Ha Noi", "Sen Viet Nha Trang"]
             if is_en
             else ["Sen Việt Sài Gòn", "Sen Việt Đà Nẵng", "Sen Việt Hà Nội", "Sen Việt Nha Trang"]
-        )
-    elif any(k in lower for k in ["xác nhận", "thanh toán", "confirm", "payment"]):
-        chips = (
-            ["Confirm booking", "Edit details", "Airport pickup"]
-            if is_en
-            else ["Xác nhận đặt phòng", "Chỉnh sửa thông tin", "Dịch vụ đưa đón"]
-        )
-    elif any(k in lower for k in ["standard", "deluxe", "suite", "family"]):
-        chips = (
-            ["Book Standard Room", "Book Deluxe Room", "View promotions"]
-            if is_en
-            else ["Đặt phòng Standard", "Đặt phòng Deluxe", "Xem ưu đãi hiện có"]
         )
     else:
         chips = (

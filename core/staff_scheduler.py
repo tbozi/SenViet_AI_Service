@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from config.settings import settings
 from core.database import get_db_connection
+from core.clock import get_current_date
 
 # Configure Gemini
 genai.configure(api_key=settings.GEMINI_API_KEY)
@@ -90,7 +91,9 @@ class StaffScheduler:
             if "lễ tân" in pos_lower or "reception" in pos_lower:
                 role = "Lễ tân"
             elif "buồng" in pos_lower or "housekeeping" in pos_lower or "phòng" in pos_lower:
-                role = "Housekeeping"
+                role = "Buồng phòng"
+            elif "bảo vệ" in pos_lower or "security" in pos_lower:
+                role = "Bảo vệ"
             else:
                 role = "Khác"
 
@@ -224,21 +227,30 @@ Nếu không có thì để mảng rỗng []. Không thêm giải thích ngoài 
         """
         Thuật toán chính xếp lịch tuần tự động:
         """
-        # 1. Xác định tuần làm việc
+        # 1. Xác định tuần làm việc (luôn chuẩn hóa về Thứ Hai đầu tuần để khớp giao diện ManagerShiftPlanner)
         if week_start_str:
             try:
-                week_start = datetime.datetime.strptime(week_start_str, "%Y-%m-%d").date()
+                parsed_date = datetime.datetime.strptime(week_start_str, "%Y-%m-%d").date()
+                week_start = parsed_date - datetime.timedelta(days=parsed_date.weekday())
             except ValueError:
                 week_start = self.get_monday()
         else:
             week_start = self.get_monday()
 
         week_end = week_start + datetime.timedelta(days=6)
+        today = datetime.datetime.strptime(get_current_date(), "%Y-%m-%d").date()
+        if week_end <= today:
+            raise ValueError(
+                f"Không thể phân ca cho tuần {week_start.strftime('%d/%m/%Y')} – {week_end.strftime('%d/%m/%Y')} vì đã qua ngày hoặc là ngày hôm nay. "
+                "Theo quy tắc vận hành (giống phân ca thủ công), chỉ được phân ca từ ngày mai trở đi."
+            )
+        editable_start = max(week_start, today + datetime.timedelta(days=1))
         hotel = self.get_hotel_info(hotel_id)
         staff_list = self.get_hotel_staff(hotel_id)
 
         receptionists = [s for s in staff_list if s["role"] == "Lễ tân"]
-        housekeepings = [s for s in staff_list if s["role"] == "Housekeeping"]
+        housekeepings = [s for s in staff_list if s["role"] == "Buồng phòng"]
+        securities = [s for s in staff_list if s["role"] == "Bảo vệ"]
 
         # 2. Xử lý đơn nghỉ phép từ LLM (nếu có prompt)
         llm_parsed = self.parse_user_prompt_with_llm(user_prompt or "", week_start, staff_list)
@@ -285,6 +297,8 @@ Nếu không có thì để mảng rỗng []. Không thêm giải thích ngoài 
 
         for day_idx in range(7):
             current_date = week_start + datetime.timedelta(days=day_idx)
+            if current_date <= today:
+                continue
             date_str = current_date.strftime("%Y-%m-%d")
 
             # --- A. XẾP CA LỄ TÂN (Morning & Evening) ---
@@ -298,16 +312,16 @@ Nếu không có thì để mảng rỗng []. Không thêm giải thích ngoài 
                     # Constraint 2: Đã phân ca hôm nay
                     if emp_id in assigned_today:
                         continue
-                    # Constraint 3: Tránh ca tối hôm qua -> ca sáng hôm nay
-                    if shift_type == "Ca sáng" and last_shift_type.get(emp_id) == "Ca tối":
+                    # Constraint 3: Tránh ca tối/đêm hôm qua -> ca sáng hôm nay
+                    if shift_type == "Ca sáng" and last_shift_type.get(emp_id) in ("Ca chiều", "Ca đêm"):
                         continue
                     valid_candidates.append(cand)
 
                 # Nếu không có ai thỏa mãn constraint 3 (do ít nhân sự), nới lỏng constraint 3 nhưng vẫn giữ constraint 1 (nghỉ phép)
                 if not valid_candidates:
                     valid_candidates = [
-                        c for c in candidates 
-                        if (c["employee_id"], current_date) not in leave_days_set 
+                        c for c in candidates
+                        if (c["employee_id"], current_date) not in leave_days_set
                         and c["employee_id"] not in assigned_today
                     ]
 
@@ -316,8 +330,7 @@ Nếu không có thì để mảng rỗng []. Không thêm giải thích ngoài 
                     valid_candidates = [c for c in candidates if (c["employee_id"], current_date) not in leave_days_set]
 
                 if not valid_candidates:
-                    # Trường hợp ngoại lệ: Toàn bộ nhân viên đều nghỉ phép
-                    return {"employee_id": candidates[0]["employee_id"], "full_name": candidates[0]["full_name"] + " (Tăng cường khẩn cấp)"}
+                    return {"employee_id": candidates[0]["employee_id"], "full_name": candidates[0]["full_name"]}
 
                 # Sắp xếp ưu tiên: Người có ít ca nhất trong tuần để công bằng
                 valid_candidates.sort(key=lambda c: staff_shift_counts[c["employee_id"]])
@@ -327,70 +340,70 @@ Nếu không có thì để mảng rỗng []. Không thêm giải thích ngoài 
                 assigned_today.add(chosen["employee_id"])
                 return chosen
 
-            assigned_today_reception = set()
-            rec_morning = pick_staff(receptionists, "Ca sáng", assigned_today_reception)
-            rec_evening = pick_staff(receptionists, "Ca tối", assigned_today_reception)
+            shift_defs = [
+                ("Ca sáng", "06:00 – 14:00", "Trực ca sáng"),
+                ("Ca chiều", "14:00 – 22:00", "Trực ca chiều"),
+                ("Ca đêm", "22:00 – 06:00", "Trực ca đêm"),
+            ]
 
-            assignments.append(ShiftItem(
-                workDate=date_str,
-                shiftType="Ca sáng",
-                shiftTime="06:00 – 14:00",
-                role="Lễ tân",
-                employeeId=rec_morning["employee_id"],
-                employeeName=rec_morning["full_name"],
-                task="Trực quầy lễ tân & Check-in buổi sáng"
-            ))
+            for role_name, candidates, required_count, default_task in [
+                ("Lễ tân", receptionists, 2, "Trực quầy lễ tân & đón tiếp khách"),
+                ("Buồng phòng", housekeepings, 2, "Dọn phòng & kiểm tra tiện ích buồng"),
+                ("Bảo vệ", securities, 1, "Đảm bảo an ninh khu vực khách sạn"),
+            ]:
+                if not candidates:
+                    continue
+                assigned_today_role = set()
+                for s_type, s_time, s_prefix in shift_defs:
+                    assigned_this_shift = set()
+                    slot_target = min(required_count, max(1, len(candidates)))
+                    for _slot in range(slot_target):
+                        pool = [c for c in candidates if c["employee_id"] not in assigned_this_shift]
+                        if not pool:
+                            pool = candidates
+                        chosen = pick_staff(pool, s_type, assigned_today_role)
+                        assigned_this_shift.add(chosen["employee_id"])
+                        assignments.append(ShiftItem(
+                            workDate=date_str,
+                            shiftType=s_type,
+                            shiftTime=s_time,
+                            role=role_name,
+                            employeeId=chosen["employee_id"],
+                            employeeName=chosen["full_name"],
+                            task=f"{s_prefix} — {default_task}"
+                        ))
 
-            assignments.append(ShiftItem(
-                workDate=date_str,
-                shiftType="Ca tối",
-                shiftTime="14:00 – 22:00",
-                role="Lễ tân",
-                employeeId=rec_evening["employee_id"],
-                employeeName=rec_evening["full_name"],
-                task="Trực quầy lễ tân & Check-out, kết ca tối"
-            ))
-
-            # --- B. XẾP CA HOUSEKEEPING (Morning & Evening) ---
-            assigned_today_hk = set()
-            hk_morning = pick_staff(housekeepings, "Ca sáng", assigned_today_hk)
-            hk_evening = pick_staff(housekeepings, "Ca tối", assigned_today_hk)
-
-            assignments.append(ShiftItem(
-                workDate=date_str,
-                shiftType="Ca sáng",
-                shiftTime="06:00 – 14:00",
-                role="Housekeeping",
-                employeeId=hk_morning["employee_id"],
-                employeeName=hk_morning["full_name"],
-                task="Dọn phòng khách trả & Bổ sung tiện ích buồng"
-            ))
-
-            assignments.append(ShiftItem(
-                workDate=date_str,
-                shiftType="Ca tối",
-                shiftTime="14:00 – 22:00",
-                role="Housekeeping",
-                employeeId=hk_evening["employee_id"],
-                employeeName=hk_evening["full_name"],
-                task="Kiểm tra phòng cuối ngày & Hỗ trợ yêu cầu phòng ca đêm"
-            ))
-
-        # 5. Lưu kết quả vào CSDL PostgreSQL nếu được yêu cầu
-        if save_to_db:
+        # 5. Lưu kết quả vào CSDL PostgreSQL nếu được yêu cầu (chỉ ghi từ ngày mai trở đi, giữ nguyên lịch hôm nay và ngày đã qua)
+        if save_to_db and assignments:
             conn = get_db_connection()
             cur = conn.cursor()
+            cur.execute("""
+                DELETE FROM shift_assignments
+                WHERE hotel_id = %s
+                  AND work_date BETWEEN %s AND %s
+                  AND work_date > %s
+                  AND shift_assignment_id LIKE %s
+            """, (hotel_id, week_start, week_end, today, f"SHIFT_H{hotel_id}_%"))
+            slot_counters: Dict[str, int] = {}
             for asgn in assignments:
-                s_tag = "SANG" if "sáng" in asgn.shiftType else "TOI"
-                r_tag = "REC" if "Lễ" in asgn.role else "HK"
+                s_tag = "SANG" if "sáng" in asgn.shiftType else ("CHIEU" if "chiều" in asgn.shiftType else "DEM")
+                r_tag = "REC" if "Lễ" in asgn.role else ("BP" if "Buồng" in asgn.role else "SEC")
                 clean_date = asgn.workDate.replace("-", "")
-                shift_id = f"SHIFT_{clean_date}_{r_tag}_{s_tag}"
+                base_key = f"SHIFT_H{hotel_id}_{clean_date}_{r_tag}_{s_tag}"
+                slot_idx = slot_counters.get(base_key, 0) + 1
+                slot_counters[base_key] = slot_idx
+                shift_id = f"{base_key}_{slot_idx}"
                 cur.execute("""
                     INSERT INTO shift_assignments (
                         shift_assignment_id, work_date, shift_type, shift_time, role, status, task, employee_id, hotel_id, created_at, updated_at
                     )
                     VALUES (%s, %s, %s, %s, %s, 'SCHEDULED', %s, %s, %s, NOW(), NOW())
                     ON CONFLICT (shift_assignment_id) DO UPDATE SET
+                        hotel_id = EXCLUDED.hotel_id,
+                        work_date = EXCLUDED.work_date,
+                        shift_type = EXCLUDED.shift_type,
+                        shift_time = EXCLUDED.shift_time,
+                        role = EXCLUDED.role,
                         employee_id = EXCLUDED.employee_id,
                         task = EXCLUDED.task,
                         updated_at = NOW();
@@ -403,7 +416,7 @@ Nếu không có thì để mảng rỗng []. Không thêm giải thích ngoài 
         explanation_lines = [
             f"### BÁO CÁO PHÂN CÔNG CA TRỰC AI — {hotel['name'].upper()}",
             f"- **Tuần công tác**: {week_start.strftime('%d/%m/%Y')} – {week_end.strftime('%d/%m/%Y')}",
-            f"- **Tổng số ca đã phân công**: {len(assignments)} ca (Đầy đủ 4 ca/ngày: Lễ tân Sáng/Tối & Buồng phòng Sáng/Tối)",
+            f"- **Tổng số ca đã phân công**: {len(assignments)} ca (Ca sáng / Ca chiều / Ca đêm)",
         ]
 
         if leave_summary_items:
@@ -414,15 +427,23 @@ Nếu không có thì để mảng rỗng []. Không thêm giải thích ngoài 
             explanation_lines.append("\n- Trong tuần không có nhân viên nào xin nghỉ phép.")
 
         explanation_lines.append("\n#### ⚖️ Thống kê công bằng nhân sự trong tuần:")
-        explanation_lines.append("- **Bộ phận Lễ tân**:")
-        for r in receptionists:
-            c = staff_shift_counts.get(r["employee_id"], 0)
-            explanation_lines.append(f"  + {r['full_name']}: {c} ca trực.")
+        if receptionists:
+            explanation_lines.append("- **Bộ phận Lễ tân**:")
+            for r in receptionists:
+                c = staff_shift_counts.get(r["employee_id"], 0)
+                explanation_lines.append(f"  + {r['full_name']}: {c} ca trực.")
 
-        explanation_lines.append("- **Bộ phận Housekeeping**:")
-        for h in housekeepings:
-            c = staff_shift_counts.get(h["employee_id"], 0)
-            explanation_lines.append(f"  + {h['full_name']}: {c} ca trực.")
+        if housekeepings:
+            explanation_lines.append("- **Bộ phận Buồng phòng**:")
+            for h in housekeepings:
+                c = staff_shift_counts.get(h["employee_id"], 0)
+                explanation_lines.append(f"  + {h['full_name']}: {c} ca trực.")
+
+        if securities:
+            explanation_lines.append("- **Bộ phận Bảo vệ**:")
+            for s in securities:
+                c = staff_shift_counts.get(s["employee_id"], 0)
+                explanation_lines.append(f"  + {s['full_name']}: {c} ca trực.")
 
         explanation_lines.append("\n#### 🛡️ Kiểm định ràng buộc nghiệp vụ:")
         explanation_lines.append("- ✅ **100% tuân thủ ngày nghỉ phép**: Không có bất kỳ ca trực nào bị gán vào ngày nhân viên xin nghỉ.")
