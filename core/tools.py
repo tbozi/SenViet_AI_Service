@@ -191,11 +191,7 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
                 elif p_type == 'FIXED_AMOUNT':
                     discount = val
                     
-        if promo_code == 'DEMO2K':
-            discount = subtotal - 2000
-            total = 2000
-        else:
-            total = max(0, subtotal - discount)
+        total = max(0, subtotal - discount)
             
         return json.dumps({
             "status": "success",

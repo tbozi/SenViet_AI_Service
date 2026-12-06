@@ -13,7 +13,6 @@ payload = {
     'numAdults': 2,
     'numChildren': 0,
     'serviceIds': [],
-    'promoCode': 'DEMO2K',
     'paymentMethod': 'BANK_TRANSFER'
 }
 
