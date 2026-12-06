@@ -67,6 +67,17 @@ class VectorStoreManager:
             conn = self._get_pg_connection()
             cur = conn.cursor()
 
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS hotel_knowledge_vectors (
+                    id TEXT PRIMARY KEY,
+                    category TEXT,
+                    content TEXT,
+                    metadata_json JSONB,
+                    embedding DOUBLE PRECISION[],
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+
             insert_query = """
                 INSERT INTO hotel_knowledge_vectors (id, category, content, metadata_json, embedding, updated_at)
                 VALUES (%s, %s, %s, %s, %s, CURRENT_TIMESTAMP)

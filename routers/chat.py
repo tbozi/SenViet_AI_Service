@@ -1,3 +1,4 @@
+import os
 import uuid
 
 from typing import List, Optional, Dict, Any
@@ -200,7 +201,7 @@ async def chat_endpoint(request: ChatRequest):
 
             import urllib.request, json as _json
 
-            check_url = f"http://127.0.0.1:8081/payment/check-order-status/{target_order_or_booking}"
+            check_url = f"{os.getenv('BACKEND_URL', 'http://127.0.0.1:8081').rstrip('/')}/payment/check-order-status/{target_order_or_booking}"
 
             req_check = urllib.request.Request(check_url, headers={"Accept": "application/json"})
 
@@ -365,7 +366,11 @@ async def chat_endpoint(request: ChatRequest):
     try:
         # Tầng 7: Semantic Cache & Fast-Path Router (Phản hồi <15ms cho các câu hỏi thường gặp)
         from core.semantic_cache import check_semantic_cache
-        cached_result = check_semantic_cache(request.message, user_language=request.userLanguage)
+        cached_result = check_semantic_cache(
+            request.message,
+            current_state=state_manager.get_state(session_id).model_dump(),
+            user_language=request.userLanguage,
+        )
         if cached_result:
             from core.bot_settings import extract_chips_and_clean_reply
             current_state = state_manager.get_state(session_id).model_dump()

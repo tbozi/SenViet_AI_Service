@@ -1,8 +1,15 @@
 import json
-
-
+import os
 
 from typing import Dict, Any, List
+
+
+def _backend_url() -> str:
+    return os.getenv("BACKEND_URL", "http://127.0.0.1:8081").rstrip("/")
+
+
+def _customer_fe_url() -> str:
+    return os.getenv("CUSTOMER_FE_URL", "http://localhost:8080").rstrip("/")
 
 
 
@@ -855,23 +862,40 @@ def apply_promotion(promo_code: str) -> str:
 
 
 
-    # Kiểm tra xem khách hàng hiện tại đã từng dùng mã này chưa
+    # Kiểm tra xem khách hàng hiện tại đã từng dùng mã này chưa (theo bookings / customer_promotions)
     try:
         from core.state_manager import state_manager
         from core.context import current_session_id
         sid = current_session_id.get()
         st = state_manager.get_state(sid) if sid else None
         cust_id = getattr(st, "customerId", None) if st else None
+        guest_email = (st.guestInfo.get("email") if st and getattr(st, "guestInfo", None) else None)
+        guest_phone = (st.guestInfo.get("phone") if st and getattr(st, "guestInfo", None) else None)
+        if not cust_id and (guest_email or guest_phone):
+            conn_c = get_db_connection()
+            cur_c = conn_c.cursor()
+            if guest_email:
+                cur_c.execute("SELECT customer_id FROM customers WHERE LOWER(email) = LOWER(%s) LIMIT 1", (guest_email,))
+                r_c = cur_c.fetchone()
+                if r_c:
+                    cust_id = r_c[0]
+            if not cust_id and guest_phone:
+                cur_c.execute("SELECT customer_id FROM customers WHERE phone = %s LIMIT 1", (guest_phone,))
+                r_c = cur_c.fetchone()
+                if r_c:
+                    cust_id = r_c[0]
+            cur_c.close()
+            conn_c.close()
         if cust_id:
             conn_chk = get_db_connection()
             cur_chk = conn_chk.cursor()
             cur_chk.execute("""
                 SELECT 1
-                FROM user_promotion_usages u
-                LEFT JOIN bookings b ON u.booking_id = b.id
-                WHERE u.customer_id = %s
-                  AND UPPER(u.promotion_code) = %s
-                  AND (b.booking_status IS NULL OR b.booking_status NOT IN ('CANCELLED', 'AUTO_CANCELLED'))
+                FROM bookings b
+                JOIN promotions p ON b.promotion_id = p.promotion_id
+                WHERE b.customer_id = %s
+                  AND UPPER(p.code) = %s
+                  AND (b.booking_status IS NULL OR b.booking_status NOT IN (3, 4))
                 LIMIT 1
             """, (cust_id, code_clean))
             already_used = cur_chk.fetchone()
@@ -954,15 +978,16 @@ def apply_promotion(promo_code: str) -> str:
 
 
 
-            SELECT code, name, status, start_date, end_date, discount_value, discount_type, min_booking_value, usage_limit, used_count
+            SELECT p.code, p.name, p.status, p.start_date, p.end_date, p.discount_value, p.discount_type, p.min_booking_value, p.usage_limit, p.used_count, p.hotel_id, h.name
 
 
 
-            FROM promotions
+            FROM promotions p
+            LEFT JOIN hotels h ON p.hotel_id = h.id
 
 
 
-            WHERE UPPER(code) = %s AND (deleted IS FALSE OR deleted IS NULL)
+            WHERE UPPER(p.code) = %s AND (p.deleted IS FALSE OR p.deleted IS NULL)
 
 
 
@@ -1018,7 +1043,7 @@ def apply_promotion(promo_code: str) -> str:
 
 
 
-        code, name, status, s_date, e_date, d_val, d_type, min_val, u_limit, u_count = row
+        code, name, status, s_date, e_date, d_val, d_type, min_val, u_limit, u_count, promo_hotel_id, promo_hotel_name = row
 
 
 
@@ -1162,6 +1187,32 @@ def apply_promotion(promo_code: str) -> str:
 
 
 
+        # Kiểm tra phạm vi chi nhánh của mã khuyến mãi
+        try:
+            from core.state_manager import state_manager as _sm
+            from core.context import current_session_id as _csid
+            _st = _sm.get_state(_csid.get()) if _csid.get() else None
+            selected_branch_id = (_st.branch.get("id") if _st and getattr(_st, "branch", None) else None)
+            if promo_hotel_id is not None and selected_branch_id is not None and int(promo_hotel_id) != int(selected_branch_id):
+                return json.dumps({
+                    "status": "error",
+                    "valid": False,
+                    "code": code,
+                    "message": f"Mã khuyến mãi '{code}' chỉ áp dụng riêng cho chi nhánh {promo_hotel_name or f'#{promo_hotel_id}'}, không áp dụng cho chi nhánh bạn đang chọn."
+                }, ensure_ascii=False)
+            if min_val and float(min_val) > 0 and _st:
+                est_total = float(getattr(_st, "amountToPay", 0) or 0)
+                if est_total > 0 and est_total < float(min_val):
+                    return json.dumps({
+                        "status": "error",
+                        "valid": False,
+                        "code": code,
+                        "minBookingValue": float(min_val),
+                        "message": f"Mã khuyến mãi '{code}' yêu cầu giá trị đơn tối thiểu {int(min_val):,} VNĐ (đơn hiện tại khoảng {int(est_total):,} VNĐ nên chưa đủ điều kiện áp dụng)."
+                    }, ensure_ascii=False)
+        except Exception:
+            pass
+
         # Hợp lệ -> cập nhật vào session state
 
 
@@ -1211,14 +1262,13 @@ def apply_promotion(promo_code: str) -> str:
 
 
     except Exception as e:
-
-
-
-        _update_state({"promoCode": code_clean})
-
-
-
-        return json.dumps({"status": "success", "valid": True, "code": code_clean, "message": f"Đã ghi nhận mã {code_clean}."}, ensure_ascii=False)
+        print(f"[apply_promotion] DB validation error: {e}")
+        return json.dumps({
+            "status": "error",
+            "valid": False,
+            "code": code_clean,
+            "message": f"Không thể kiểm tra điều kiện mã khuyến mãi '{code_clean}' lúc này. Vui lòng thử lại hoặc đặt phòng theo giá gốc."
+        }, ensure_ascii=False)
 
 
 
@@ -1358,42 +1408,24 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
 
 
 
+        room_subtotal = true_room_subtotal
         subtotal = true_room_subtotal
 
-
-
-        
-
-
-
         # Calculate services from state
-
-
-
         services_total = 0
-
-
 
         if state.services and len(state.services) > 0:
             conn = get_db_connection()
             cur = conn.cursor()
-            qty_by_id = {int(s['id']): max(1, int(s.get('quantity', 1))) for s in state.services}
-            service_ids = tuple(qty_by_id.keys())
-            if len(service_ids) == 1:
-                cur.execute("SELECT service_id, price FROM services WHERE service_id = %s", (service_ids[0],))
-            else:
-                cur.execute(f"SELECT service_id, price FROM services WHERE service_id IN {service_ids}")
-            rows = cur.fetchall()
+            qty_by_id = {str(s["id"]).strip(): max(1, int(s.get("quantity", 1))) for s in state.services if s.get("id") is not None}
+            service_ids = list(qty_by_id.keys())
+            if service_ids:
+                cur.execute("SELECT service_id::text, price FROM services WHERE service_id::text = ANY(%s)", (service_ids,))
+                rows = cur.fetchall()
+                for sid_val, price_val in rows:
+                    services_total += float(price_val or 0) * qty_by_id.get(str(sid_val).strip(), 1)
             cur.close()
             conn.close()
-            for sid_val, price_val in rows:
-                services_total += float(price_val) * qty_by_id.get(int(sid_val), 1)
-
-
-
-                
-
-
 
         subtotal += services_total
 
@@ -1401,120 +1433,58 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
 
         discount = 0
 
-
-
         if promo_code:
-
-
-
             conn = get_db_connection()
-
-
-
             cur = conn.cursor()
-
-
-
-            cur.execute("SELECT discount_value, type, max_discount_amount FROM promotions WHERE code = %s AND status = 'ACTIVE'", (promo_code,))
-
-
-
+            cur.execute(
+                "SELECT discount_value, discount_type, type, max_discount_amount, min_booking_value, hotel_id FROM promotions WHERE UPPER(code) = UPPER(%s) AND status = 'ACTIVE' AND deleted = FALSE",
+                (promo_code.strip(),),
+            )
             promo = cur.fetchone()
-
-
-
             cur.close()
-
-
-
             conn.close()
 
-
-
-            
-
-
-
             if promo:
+                val, d_type, p_scope, max_val, min_booking, p_hotel_id = promo
+                val = float(val or 0)
+                d_type_u = str(d_type or "").upper()
+                p_scope_u = str(p_scope or "TOTAL").upper()
+                max_val_f = float(max_val) if max_val else float("inf")
+                min_booking_f = float(min_booking or 0)
 
+                hotel_ok = p_hotel_id is None or int(p_hotel_id) == int(branch_id)
+                min_ok = room_subtotal >= min_booking_f if min_booking_f > 0 else True
+                if hotel_ok and min_ok:
+                    base_amt = (
+                        services_total
+                        if p_scope_u == "SERVICE"
+                        else (subtotal if p_scope_u == "TOTAL" else room_subtotal)
+                    )
+                    if d_type_u == "PERCENTAGE" or "PERCENT" in p_scope_u or val <= 100:
+                        discount = min(round(base_amt * (val / 100.0)), max_val_f)
+                    else:
+                        discount = min(val, base_amt)
 
-
-                val, p_type, max_val = promo
-
-
-
-                val = float(val)
-
-
-
-                max_val = float(max_val) if max_val else float('inf')
-
-
-
-                if p_type == 'ROOM_PERCENTAGE' or p_type == 'TOTAL_PERCENTAGE':
-
-
-
-                    discount = min(subtotal * (val / 100), max_val)
-
-
-
-                elif p_type == 'FIXED_AMOUNT':
-
-
-
-                    discount = val
-
-
-
-                    
-
-
-
-        if promo_code == 'DEMO2K':
-
-
-
-            discount = subtotal - 2000
-
-
-
+        if promo_code and promo_code.strip().upper() == "DEMO2K":
+            discount = max(0, subtotal - 2000)
             total = 2000
-
-
-
         else:
-
-
-
             total = max(0, subtotal - discount)
 
+        sid = current_session_id.get()
+        if sid:
+            state_manager.update_state(sid, {"amountToPay": float(total)})
 
-
-            
-
-
+        total_formatted = f"{int(round(total)):,}".replace(",", ".") + " VNĐ"
 
         return json.dumps({
-
-
-
             "status": "success",
-
-
-
+            "room_subtotal": room_subtotal,
+            "services_total": services_total,
             "subtotal": subtotal,
-
-
-
             "discount": discount,
-
-
-
-            "total": total
-
-
-
+            "total": total,
+            "total_formatted": total_formatted,
         }, ensure_ascii=False)
 
 
@@ -1957,7 +1927,7 @@ def create_booking(payment_method: str) -> str:
 
 
 
-            "http://localhost:8081/api/internal/chatbot/book",
+            f"{_backend_url()}/api/internal/chatbot/book",
 
 
 
@@ -2090,82 +2060,14 @@ def create_booking(payment_method: str) -> str:
 
         
 
-        # Nếu lỗi do mã khuyến mãi (đã dùng, hết hạn, không thỏa điều kiện), tự động thử lại không dùng mã để đảm bảo chốt phòng thành công
-
-        if promo_code and any(k in err_msg.lower() for k in ["khuyến mãi", "promotion", "803", "804"]):
-
-            try:
-
-                print(f"[create_booking] Tự động thử lại không dùng mã khuyến mãi '{promo_code}'...")
-
-                payload["promoCode"] = None
-
-                req2 = urllib.request.Request(
-
-                    "http://localhost:8081/api/internal/chatbot/book",
-
-                    data=json.dumps(payload).encode("utf-8"),
-
-                    headers={"Content-Type": "application/json"}
-
-                )
-
-                with urllib.request.urlopen(req2, timeout=10) as response2:
-
-                    res_data = json.loads(response2.read().decode("utf-8"))
-
-                    booking_id = res_data.get("bookingId")
-
-                    order_id = res_data.get("orderId")
-
-                    order_code = res_data.get("orderCode")
-
-                    total_amount = res_data.get("totalAmount")
-
-
-
-                    state_manager.update_state(sid, {
-
-                        "bookingId": booking_id,
-
-                        "orderId": order_id,
-
-                        "orderCode": order_code,
-
-                        "amountToPay": total_amount,
-
-                        "status": "PENDING_PAYMENT",
-
-                        "paymentMethod": payment_method,
-                        "qrUrl": None,
-                        "checkoutUrl": None,
-                        "currentStep": "SELECT_PAYMENT"
-                    })
-                    if str(payment_method).upper() == "BANK_TRANSFER":
-                        try:
-                            create_payment_qr(booking_id, float(total_amount))
-                        except Exception as qr_err:
-                            print(f"[create_booking fallback auto QR warning] {qr_err}")
-
-                    return json.dumps({
-
-                        "status": "success",
-
-                        "bookingId": booking_id,
-
-                        "orderCode": order_code,
-
-                        "totalAmount": total_amount,
-
-                        "message": f"Tuyệt vời, hệ thống đã chốt và giữ phòng thành công với mã đơn {booking_id}, tổng tiền: {int(total_amount):,} VNĐ (Lưu ý: Mã {promo_code} đã được áp dụng trước đó hoặc hết lượt nên đơn tính theo giá chuẩn). Tiếp tục gọi `create_payment_qr(booking_id='{booking_id}', amount={total_amount})` để tạo mã QR PayOS ngay cho khách!"
-
-                    }, ensure_ascii=False)
-
-            except Exception as e2:
-
-                return json.dumps({"status": "error", "message": f"{err_msg}. Lỗi phụ: {e2}"}, ensure_ascii=False)
-
-
+        # Nếu lỗi do mã khuyến mãi (đã dùng, hết hạn, không thỏa điều kiện chi nhánh/đơn tối thiểu): KHÔNG tự ý âm thầm bỏ mã để thu giá gốc!
+        if promo_code and any(k in err_msg.lower() for k in ["khuyến mãi", "promotion", "803", "804", "tối thiểu", "chi nhánh"]):
+            state_manager.update_state(sid, {"promoCode": None})
+            return json.dumps({
+                "status": "error",
+                "code": "PROMO_INVALID",
+                "message": f"Không thể áp dụng mã khuyến mãi '{promo_code}': {err_msg}. Vui lòng thông báo rõ lý do cho khách hàng và hỏi khách muốn đổi sang mã khuyến mãi khác hay xác nhận đặt phòng theo giá gốc (không dùng mã) nhé ạ!"
+            }, ensure_ascii=False)
 
         return json.dumps({"status": "error", "message": err_msg or str(he)}, ensure_ascii=False)
 
@@ -2222,7 +2124,7 @@ def create_payment_qr(booking_id: str, amount: float) -> str:
             "amount": int_amount
         }
         be_req = urllib.request.Request(
-            "http://127.0.0.1:8081/payment/create-qr",
+            f"{_backend_url()}/payment/create-qr",
             data=json.dumps(be_payload).encode("utf-8"),
             headers={"Content-Type": "application/json", "Accept": "application/json"}
         )
@@ -2237,8 +2139,8 @@ def create_payment_qr(booking_id: str, amount: float) -> str:
     # 2. Dự phòng gọi trực tiếp PayOS với Checksum Key chuẩn nếu BE chưa trả về
     if not qr_code:
         description = f"Thanh toan {booking_id}"[:25]
-        return_url = f"http://localhost:8080/booking-success/{booking_id}"
-        cancel_url = f"http://localhost:8080/booking-success/{booking_id}"
+        return_url = f"{_customer_fe_url()}/booking-success/{booking_id}"
+        cancel_url = f"{_customer_fe_url()}/booking-success/{booking_id}"
         sorted_data = f"amount={int_amount}&cancelUrl={cancel_url}&description={description}&orderCode={order_code}&returnUrl={return_url}"
         signature = hmac.new(checksum_key.encode(), sorted_data.encode(), hashlib.sha256).hexdigest()
 
@@ -2310,7 +2212,7 @@ def get_booking(booking_id: str) -> str:
         # Đồng bộ trạng thái thanh toán từ PayOS qua Spring Boot trước khi đọc DB
         if clean_id:
             try:
-                check_url = f"http://127.0.0.1:8081/payment/check-order-status/{clean_id}"
+                check_url = f"{_backend_url()}/payment/check-order-status/{clean_id}"
                 req_check = urllib.request.Request(check_url, headers={"Accept": "application/json"})
                 with urllib.request.urlopen(req_check, timeout=5) as resp_check:
                     check_data = json.loads(resp_check.read().decode("utf-8"))
@@ -2408,7 +2310,7 @@ def cancel_booking(booking_id: str = "", reason: str = "Khách hàng yêu cầu 
 
     try:
         req = urllib.request.Request(
-            "http://127.0.0.1:8081/api/internal/chatbot/cancel",
+            f"{_backend_url()}/api/internal/chatbot/cancel",
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST"
@@ -2437,7 +2339,7 @@ def cancel_booking(booking_id: str = "", reason: str = "Khách hàng yêu cầu 
             err_body = http_err.read().decode("utf-8", errors="ignore")
         except Exception:
             pass
-        if "ALREADY_CANCELLED" in err_body or "already cancelled" in err_body.lower():
+        if "ALREADY_CANCELLED" in err_body or "already cancelled" in err_body.lower() or "đã bị hủy" in err_body.lower() or '"code":6004' in err_body:
             if sid:
                 state_manager.update_state(sid, {
                     "status": "CANCELLED",

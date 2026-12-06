@@ -52,11 +52,9 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
         cur.execute("""
 
-            SELECT h.id, h.name, h.address, h.phone, p.name AS province_name
+            SELECT h.id, h.name, h.address, h.phone, h.province_name
 
-            FROM hotels h
-
-            LEFT JOIN provinces p ON h.province_id = p.province_id;
+            FROM hotels h;
 
         """)
 
@@ -118,13 +116,11 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
                    brp.extra_adult_fee, brp.extra_child_fee, brp.max_extra_guests,
 
-                   h.name AS hotel_name, h.id AS hotel_id, p.name AS province_name, h.address
+                   h.name AS hotel_name, h.id AS hotel_id, h.province_name, h.address
 
             FROM branch_room_policies brp
 
-            JOIN hotels h ON brp.hotel_id = h.id
-
-            LEFT JOIN provinces p ON h.province_id = p.province_id;
+            JOIN hotels h ON brp.hotel_id = h.id;
 
         """)
 

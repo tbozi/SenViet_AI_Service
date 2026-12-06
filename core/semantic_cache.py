@@ -219,22 +219,36 @@ def check_semantic_cache(
 
     text = user_message.strip().lower()
 
-    # Nếu tin nhắn có vẻ là dữ liệu nhập liệu đặt phòng (chứa ngày tháng, số điện thoại, chọn phòng), bỏ qua cache
+    # Nếu tin nhắn có vẻ là dữ liệu nhập liệu hoặc thao tác đặt phòng/thanh toán, bỏ qua cache
     booking_signals = [
         r"\d{1,2}[/-]\d{1,2}",        # Ngày tháng
         r"\b0\d{9}\b",                 # Số điện thoại
         r"\b\d{9,12}\b",               # Số CCCD
-        r"tôi\s+chọn", r"đặt\s+phòng\s+(này|deluxe|standard|family|suite)",
+        r"\bchọn\b", r"đặt\s+phòng\s+(này|deluxe|standard|family|suite|tiêu\s+chuẩn|cao\s+cấp|gia\s+đình|thượng\s+hạng)",
         r"người\s+lớn", r"trẻ\s+em",
+        r"chưa\s+thấy", r"không\s+thấy", r"mã\s+(qr|payos|đơn|booking)",
+        r"kiểm\s+tra", r"xác\s+nhận", r"hủy\s+(đơn|phòng|đặt)", r"áp\s+dụng",
+        r"\b(standard|deluxe|family|suite|tiêu\s+chuẩn|cao\s+cấp|gia\s+đình|thượng\s+hạng)\b",
     ]
     for sig in booking_signals:
         if re.search(sig, text):
             return None
 
+    active_step = str((current_state or {}).get("currentStep") or "").upper()
+    in_booking_flow = active_step in {
+        "SELECT_ROOM",
+        "SELECT_SERVICES",
+        "SUMMARY_PROMO",
+        "CONFIRM_BOOKING",
+        "PAYMENT_PROCESSING",
+    } or bool((current_state or {}).get("bookingId"))
+
     use_en = _is_english_query(user_message, user_language)
 
     # Kiểm tra từng mẫu FAQ
     for item in FAQ_CACHE:
+        if in_booking_flow and item["intent"] in ("ROOM_TYPES", "PAYMENT_METHODS"):
+            continue
         for pat in item["patterns"]:
             if re.search(pat, text, re.IGNORECASE):
                 reply = item["reply_en"] if use_en else item["reply_vi"]

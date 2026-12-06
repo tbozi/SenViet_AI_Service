@@ -18,16 +18,19 @@ if sys.platform == "win32":
 async def lifespan(app: FastAPI):
     # Khởi tạo dữ liệu khi khởi động server
     print(f"[*] Khởi động {settings.APP_NAME} v{settings.APP_VERSION}...")
-    stats = vector_store.get_stats()
-    chroma_count = stats.get("total_vectors_in_chroma", 0)
-    pg_count = stats.get("total_vectors_in_postgres", 0)
-    print(f"[*] Vector Store hiện có: {chroma_count} vectors (ChromaDB), {pg_count} vectors (PostgreSQL).")
-    
-    if chroma_count == 0:
-        print("[*] Vector Database trống, đang tự động nạp dữ liệu từ PostgreSQL...")
-        docs = fetch_hotel_knowledge()
-        count = vector_store.index_documents(docs)
-        print(f"[+] Đã hoàn tất nạp {count} tài liệu vào Vector Database thành công!")
+    try:
+        stats = vector_store.get_stats()
+        chroma_count = stats.get("total_vectors_in_chroma", 0)
+        pg_count = stats.get("total_vectors_in_postgres", 0)
+        print(f"[*] Vector Store hiện có: {chroma_count} vectors (ChromaDB), {pg_count} vectors (PostgreSQL).")
+        
+        if chroma_count == 0:
+            print("[*] Vector Database trống, đang tự động nạp dữ liệu từ PostgreSQL...")
+            docs = fetch_hotel_knowledge()
+            count = vector_store.index_documents(docs)
+            print(f"[+] Đã hoàn tất nạp {count} tài liệu vào Vector Database thành công!")
+    except Exception as e:
+        print(f"[!] Chưa thể đồng bộ Vector Store khi khởi động (có thể DB chưa khởi tạo bảng xong): {e}")
     
     # Khởi tạo bảng lưu lịch sử chat & AI CMS
     from core.chat_history import init_chat_tables
