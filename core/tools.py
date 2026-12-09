@@ -612,17 +612,14 @@ def list_services(branch_id: int) -> str:
 
 
         conn = get_db_connection()
-
-
-
         cur = conn.cursor()
-
-
-
-        cur.execute("SELECT service_id, name, price, unit FROM services WHERE active = true")
-
-
-
+        if branch_id and int(branch_id) > 0:
+            cur.execute(
+                "SELECT service_id, name, price, unit FROM services WHERE active = true AND hotel_id = %s ORDER BY service_id",
+                (int(branch_id),),
+            )
+        else:
+            cur.execute("SELECT service_id, name, price, unit FROM services WHERE active = true ORDER BY service_id")
         rows = cur.fetchall()
 
 
@@ -770,62 +767,158 @@ def select_room_and_services(room_type_id: str, room_qty: int, service_ids: list
 
 
 
+def _get_customer_used_promo_codes(cur, cust_id=None, guest_email=None, guest_phone=None) -> set:
+    """Lấy tất cả mã khuyến mãi đã được khách hàng sử dụng theo user_promotion_usage, customer_promotions và bookings."""
+    cust_ids = set()
+    if cust_id:
+        cust_ids.add(str(cust_id).strip())
+    if guest_email:
+        cur.execute("SELECT customer_id FROM customers WHERE LOWER(email) = LOWER(%s)", (guest_email.strip(),))
+        cust_ids.update(str(r[0]) for r in cur.fetchall() if r[0])
+    if guest_phone:
+        cur.execute("SELECT customer_id FROM customers WHERE phone = %s", (guest_phone.strip(),))
+        cust_ids.update(str(r[0]) for r in cur.fetchall() if r[0])
+
+    used_codes = set()
+    if not cust_ids:
+        return used_codes
+
+    id_list = list(cust_ids)
+    cur.execute(
+        "SELECT DISTINCT UPPER(promotion_code) FROM user_promotion_usage WHERE customer_id = ANY(%s)",
+        (id_list,),
+    )
+    used_codes.update(r[0] for r in cur.fetchall() if r[0])
+
+    cur.execute("""
+        SELECT DISTINCT UPPER(p.code)
+        FROM customer_promotions cp
+        JOIN promotions p ON cp.promotion_id = p.id
+        WHERE cp.customer_id = ANY(%s)
+          AND (cp.is_used = true OR cp.booking_id IS NOT NULL)
+    """, (id_list,))
+    used_codes.update(r[0] for r in cur.fetchall() if r[0])
+
+    cur.execute("""
+        SELECT DISTINCT UPPER(p.code)
+        FROM bookings b
+        JOIN promotions p ON b.promotion_id = p.id
+        WHERE b.customer_id = ANY(%s)
+          AND (b.booking_status IS NULL OR b.booking_status NOT IN (2, 3, 4, 5))
+    """, (id_list,))
+    used_codes.update(r[0] for r in cur.fetchall() if r[0])
+    return used_codes
+
+
 def list_valid_promotions() -> str:
-
-
-
-    """Lấy danh sách các mã khuyến mãi khả dụng."""
-
-
-
+    """Lấy danh sách các mã khuyến mãi ĐỦ ĐIỀU KIỆN áp dụng cho phiên đặt phòng hiện tại (lọc bỏ mã đã dùng hoặc chưa đạt điều kiện)."""
     try:
+        from core.state_manager import state_manager
+        from core.context import current_session_id
+        from core.clock import get_current_date
 
+        sid = current_session_id.get()
+        st = state_manager.get_state(sid) if sid else None
+        branch_id = getattr(st, "hotelId", None) if st else None
+        cust_id = getattr(st, "customerId", None) if st else None
+        guest_email = (st.guestInfo.get("email") if st and getattr(st, "guestInfo", None) else None)
+        guest_phone = (st.guestInfo.get("phone") if st and getattr(st, "guestInfo", None) else None)
+        selected_rooms = getattr(st, "selectedRooms", None) or []
+        selected_services = getattr(st, "selectedServices", None) or []
 
+        room_subtotal = sum(
+            float(r.get("pricePerNight") or r.get("price") or 0)
+            * max(1, int(r.get("nights") or 1))
+            * max(1, int(r.get("quantity") or 1))
+            for r in selected_rooms
+            if isinstance(r, dict)
+        )
+        service_subtotal = sum(
+            float(s.get("price") or 0) * max(1, int(s.get("quantity") or 1))
+            for s in selected_services
+            if isinstance(s, dict)
+        )
+        booking_total = room_subtotal + service_subtotal
+        has_order_context = bool(selected_rooms) or booking_total > 0
 
         conn = get_db_connection()
-
-
-
         cur = conn.cursor()
 
+        used_codes = _get_customer_used_promo_codes(cur, cust_id, guest_email, guest_phone)
 
-
-        cur.execute("SELECT code, discount_value, type, description FROM promotions WHERE status = 'ACTIVE'")
-
-
-
+        cur.execute("""
+            SELECT p.code, p.discount_value, p.discount_type, p.type, p.description,
+                   p.min_booking_value, p.min_room_value, p.min_service_value,
+                   p.max_discount_amount, p.hotel_id, h.name,
+                   p.start_date, p.end_date, p.usage_limit, p.used_count
+            FROM promotions p
+            LEFT JOIN hotels h ON p.hotel_id = h.id
+            WHERE p.status = 'ACTIVE' AND (p.deleted IS FALSE OR p.deleted IS NULL)
+            ORDER BY p.hotel_id NULLS LAST, p.code
+        """)
         rows = cur.fetchall()
-
-
-
         cur.close()
-
-
-
         conn.close()
 
+        today_str = get_current_date()
+        eligible_promos = []
+        excluded_promos = []
 
+        for r in rows:
+            (code, dval, dtype, ptype, desc, min_b, min_r, min_s, max_d,
+             p_hotel_id, p_hotel_name, s_date, e_date, u_limit, u_count) = r
+            code_up = (code or "").strip().upper()
+            reason = None
 
-        
+            if code_up in used_codes:
+                reason = "Đã sử dụng"
+            elif s_date and str(s_date)[:10] > today_str:
+                reason = "Chưa đến thời gian áp dụng"
+            elif e_date and str(e_date)[:10] < today_str:
+                reason = "Đã hết hạn"
+            elif u_limit is not None and u_count is not None and int(u_count) >= int(u_limit):
+                reason = "Đã hết lượt sử dụng"
+            elif p_hotel_id is not None and branch_id and int(p_hotel_id) != int(branch_id):
+                reason = f"Chỉ áp dụng tại {p_hotel_name or 'chi nhánh khác'}"
+            elif has_order_context:
+                if (ptype or "").upper() == "SERVICE" and service_subtotal <= 0:
+                    reason = "Cần chọn thêm dịch vụ đi kèm"
+                elif min_b and float(min_b) > 0 and booking_total < float(min_b):
+                    reason = f"Đơn tối thiểu {int(float(min_b)):,}đ (hiện tại {int(booking_total):,}đ)".replace(",", ".")
+                elif min_r and float(min_r) > 0 and room_subtotal < float(min_r):
+                    reason = f"Tiền phòng tối thiểu {int(float(min_r)):,}đ".replace(",", ".")
+                elif min_s and float(min_s) > 0 and service_subtotal < float(min_s):
+                    reason = f"Tiền dịch vụ tối thiểu {int(float(min_s)):,}đ".replace(",", ".")
 
+            item = {
+                "code": code,
+                "discountValue": float(dval or 0),
+                "discountType": dtype or "PERCENTAGE",
+                "type": ptype,
+                "description": desc,
+                "hotelId": p_hotel_id,
+                "hotelName": p_hotel_name or "Toàn hệ thống",
+                "minBookingValue": float(min_b or 0),
+            }
+            if reason:
+                item["reason"] = reason
+                excluded_promos.append(item)
+            else:
+                eligible_promos.append(item)
 
-
-        promos = [{"code": r[0], "discountValue": float(r[1]), "type": r[2], "description": r[3]} for r in rows]
-
-
-
-        _update_state({"currentStep": "SUMMARY_PROMO", "availablePromotions": promos})
-
-
-
-        return json.dumps({"status": "success", "data": promos}, ensure_ascii=False)
-
-
-
+        _update_state({"currentStep": "SUMMARY_PROMO", "availablePromotions": eligible_promos})
+        instruction = (
+            "CHỈ đề xuất cho khách các mã nằm trong 'data'. Tuyệt đối KHÔNG gợi ý mã đã dùng hoặc chưa đủ điều kiện."
+            if eligible_promos
+            else "Hiện khách hàng chưa có mã ưu đãi nào khả dụng hoặc chưa sử dụng cho đơn này. Tuyệt đối KHÔNG gợi ý mã đã dùng; hãy báo khách không có mã phù hợp hiện tại và tiếp tục xác nhận đặt phòng hoặc thanh toán theo giá gốc."
+        )
+        return json.dumps({
+            "status": "success",
+            "data": eligible_promos,
+            "excludedCount": len(excluded_promos),
+            "instruction": instruction,
+        }, ensure_ascii=False)
     except Exception as e:
-
-
-
         return json.dumps({"status": "error", "message": str(e)}, ensure_ascii=False)
 
 
@@ -862,7 +955,7 @@ def apply_promotion(promo_code: str) -> str:
 
 
 
-    # Kiểm tra xem khách hàng hiện tại đã từng dùng mã này chưa (theo bookings / customer_promotions)
+    # Kiểm tra xem khách hàng hiện tại đã từng dùng mã này chưa (user_promotion_usage / customer_promotions / bookings)
     try:
         from core.state_manager import state_manager
         from core.context import current_session_id
@@ -871,42 +964,17 @@ def apply_promotion(promo_code: str) -> str:
         cust_id = getattr(st, "customerId", None) if st else None
         guest_email = (st.guestInfo.get("email") if st and getattr(st, "guestInfo", None) else None)
         guest_phone = (st.guestInfo.get("phone") if st and getattr(st, "guestInfo", None) else None)
-        if not cust_id and (guest_email or guest_phone):
-            conn_c = get_db_connection()
-            cur_c = conn_c.cursor()
-            if guest_email:
-                cur_c.execute("SELECT customer_id FROM customers WHERE LOWER(email) = LOWER(%s) LIMIT 1", (guest_email,))
-                r_c = cur_c.fetchone()
-                if r_c:
-                    cust_id = r_c[0]
-            if not cust_id and guest_phone:
-                cur_c.execute("SELECT customer_id FROM customers WHERE phone = %s LIMIT 1", (guest_phone,))
-                r_c = cur_c.fetchone()
-                if r_c:
-                    cust_id = r_c[0]
-            cur_c.close()
-            conn_c.close()
-        if cust_id:
-            conn_chk = get_db_connection()
-            cur_chk = conn_chk.cursor()
-            cur_chk.execute("""
-                SELECT 1
-                FROM bookings b
-                JOIN promotions p ON b.promotion_id = p.promotion_id
-                WHERE b.customer_id = %s
-                  AND UPPER(p.code) = %s
-                  AND (b.booking_status IS NULL OR b.booking_status NOT IN (3, 4))
-                LIMIT 1
-            """, (cust_id, code_clean))
-            already_used = cur_chk.fetchone()
-            cur_chk.close()
-            conn_chk.close()
-            if already_used:
-                return json.dumps({
-                    "status": "error",
-                    "valid": False,
-                    "message": f"Bạn đã sử dụng mã ưu đãi '{code_clean}' cho một đơn đặt phòng trước đó rồi. Mỗi khách hàng chỉ được áp dụng mã này 1 lần."
-                }, ensure_ascii=False)
+        conn_chk = get_db_connection()
+        cur_chk = conn_chk.cursor()
+        used_codes = _get_customer_used_promo_codes(cur_chk, cust_id, guest_email, guest_phone)
+        cur_chk.close()
+        conn_chk.close()
+        if code_clean in used_codes:
+            return json.dumps({
+                "status": "error",
+                "valid": False,
+                "message": f"Bạn đã sử dụng mã ưu đãi '{code_clean}' cho một đơn đặt phòng trước đó rồi. Mỗi khách hàng chỉ được áp dụng mã này 1 lần."
+            }, ensure_ascii=False)
     except Exception as chk_err:
         print(f"[apply_promotion] Usage check warning: {chk_err}")
 
