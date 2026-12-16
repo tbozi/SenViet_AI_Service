@@ -12,19 +12,29 @@ p = "/root/.cache/chroma/onnx_models/all-MiniLM-L6-v2/onnx.tar.gz"
 os.makedirs(os.path.dirname(p), exist_ok=True)
 url = "https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz"
 
-for i in range(5):
+downloaded = False
+for i in range(3):
     try:
-        with httpx.stream("GET", url, timeout=180.0, follow_redirects=True) as r:
+        with httpx.stream("GET", url, timeout=60.0, follow_redirects=True) as r:
             r.raise_for_status()
             with open(p, "wb") as f:
                 for chunk in r.iter_bytes(65536):
                     f.write(chunk)
+        downloaded = True
         break
     except Exception as e:
-        print(f"Retry {i+1}: {e}")
-        time.sleep(3)
+        print(f"ONNX download retry {i+1}: {e}")
+        if os.path.exists(p):
+            os.remove(p)
+        time.sleep(2)
 
-ONNXMiniLM_L6_V2()(["warmup"])
+if downloaded:
+    try:
+        ONNXMiniLM_L6_V2()(["warmup"])
+    except Exception as e:
+        print(f"ONNX warmup skipped (will retry at runtime): {e}")
+else:
+    print("ONNX pre-cache skipped (will download at runtime).")
 EOF
 
 COPY . .
