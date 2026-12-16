@@ -1731,7 +1731,13 @@ def create_booking(payment_method: str) -> str:
 
 
 
-                    cur_mail.execute("SELECT email FROM accounts WHERE phone = %s AND email IS NOT NULL AND email != '' LIMIT 1", (guest_phone,))
+                    cur_mail.execute("""
+                        SELECT a.email
+                        FROM account a
+                        JOIN customers c ON c.account_id = a.account_id
+                        WHERE c.phone = %s AND a.email IS NOT NULL AND a.email != ''
+                        LIMIT 1
+                    """, (guest_phone,))
 
 
 
