@@ -32,11 +32,13 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[!] Chưa thể đồng bộ Vector Store khi khởi động (có thể DB chưa khởi tạo bảng xong): {e}")
     
-    # Khởi tạo bảng lưu lịch sử chat & AI CMS
+    # Khởi tạo bảng lưu lịch sử chat, AI CMS & đơn nghỉ phép xếp ca
     from core.chat_history import init_chat_tables
     from core.bot_settings import init_ai_cms_tables
+    from core.staff_scheduler import init_staff_scheduler_tables
     init_chat_tables()
     init_ai_cms_tables()
+    init_staff_scheduler_tables()
     
     yield
     print("[*] Dừng dịch vụ AI...")

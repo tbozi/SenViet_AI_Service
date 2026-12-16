@@ -12,7 +12,7 @@ import google.generativeai as genai
 from config.settings import settings
 from core.clock import get_current_date
 from core.database import get_db_connection
-from core.staff_scheduler import staff_scheduler
+from core.staff_scheduler import staff_scheduler, ensure_leave_requests_table
 from core.chat_history import save_chat_turn, get_session_history, delete_session_history
 
 genai.configure(api_key=settings.GEMINI_API_KEY)
@@ -692,6 +692,7 @@ def get_today_duty_roster(branch_keyword: str = "", query_date: str = "") -> str
             else:
                 housekeeping_shifts.append(item)
 
+        ensure_leave_requests_table()
         cur.execute("""
             SELECT lr.employee_id, e.full_name, lr.start_date, lr.end_date, lr.reason
             FROM leave_requests lr
@@ -919,6 +920,7 @@ def build_admin_copilot_system_instruction(today_date: str, staff_hotel_name: st
 - **Tra cứu lịch trực cả tuần:** Gọi `get_weekly_schedule_overview`.
 - **Xếp lịch tuần mới bằng AI:** BẮT BUỘC gọi tool `schedule_weekly_shifts_ai(hotel_id={staff_hotel_id}, ...)` (với `hotel_id` của chi nhánh hiện tại là `{staff_hotel_id}`) và CHỈ thông báo đã lưu khi tool trả về `status: "success"`. Tuyệt đối không tự bịa kết quả lưu lịch trực khi chưa gọi tool.
 - **Tra cứu danh bạ nhân sự:** Gọi `get_staff_directory`.
+- Không bao giờ nhắc tên hàm/tool nội bộ hoặc tên bảng SQL trong câu trả lời gửi người dùng.
 
 # 3. THỜI GIAN HIỆN TẠI:
 - Hôm nay là ngày: {today_date}.

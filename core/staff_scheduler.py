@@ -9,6 +9,43 @@ from config.settings import settings
 from core.database import get_db_connection
 from core.clock import get_current_date
 
+_LEAVE_TABLE_INITIALIZED = False
+
+
+def ensure_leave_requests_table() -> None:
+    """Đảm bảo bảng leave_requests tồn tại trên PostgreSQL (phục vụ AI xếp ca & tra cứu nghỉ phép)."""
+    global _LEAVE_TABLE_INITIALIZED
+    if _LEAVE_TABLE_INITIALIZED:
+        return
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS leave_requests (
+                id SERIAL PRIMARY KEY,
+                employee_id VARCHAR(255) NOT NULL,
+                hotel_id BIGINT NOT NULL,
+                start_date DATE NOT NULL,
+                end_date DATE NOT NULL,
+                reason TEXT,
+                status VARCHAR(50) NOT NULL DEFAULT 'APPROVED',
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leave_requests_hotel_dates
+            ON leave_requests (hotel_id, status, start_date, end_date);
+        """)
+        conn.commit()
+        _LEAVE_TABLE_INITIALIZED = True
+    finally:
+        cur.close()
+        conn.close()
+
+
+def init_staff_scheduler_tables() -> None:
+    ensure_leave_requests_table()
+
 # Configure Gemini
 genai.configure(api_key=settings.GEMINI_API_KEY)
 
@@ -108,6 +145,7 @@ class StaffScheduler:
 
     def get_approved_leaves(self, hotel_id: int, start_date: datetime.date, end_date: datetime.date) -> List[Dict[str, Any]]:
         """Truy vấn các đơn xin nghỉ phép đã duyệt trong tuần."""
+        ensure_leave_requests_table()
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("""
@@ -137,6 +175,7 @@ class StaffScheduler:
         return leaves
 
     def record_leave_request(self, employee_id: str, hotel_id: int, start_date: datetime.date, end_date: datetime.date, reason: str = "Nghỉ phép đã duyệt"):
+        ensure_leave_requests_table()
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("""
