@@ -150,86 +150,50 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
 
         cur.execute("""
-
-
-
-            SELECT 
-
-
-
-                r.room_type,
-
-
-
-                COUNT(r.room_id) as available_count
-
-
-
-            FROM rooms r
-
-
-
-            JOIN floors f ON r.floor_id = f.floor_id
-
-
-
-            JOIN buildings b ON f.building_id = b.building_id
-
-
-
-            WHERE b.hotel_id = %s
-
-
-
-              AND r.room_status NOT IN ('MAINTENANCE')
-
-
-
-              AND NOT EXISTS (
-
-
-
-                  SELECT 1 
-
-
-
-                  FROM booking_details bd
-
-
-
-                  JOIN bookings bk ON bd.booking_id = bk.booking_id
-
-
-
-                  WHERE bd.room_id = r.room_id
-
-
-
-                    AND bk.booking_status IN (0, 1, 2)
-
-
-
-                    AND bd.checkin_time < %s
-
-
-
-                    AND bd.checkout_time > %s
-
-
-
-              )
-
-
-
-            GROUP BY r.room_type
-
-
-
+            WITH avail_rooms AS (
+                SELECT
+                    r.room_id,
+                    r.room_type,
+                    COALESCE(SUM(a.price), 0) AS amenities_price
+                FROM rooms r
+                JOIN floors f ON r.floor_id = f.floor_id
+                JOIN buildings b ON f.building_id = b.building_id
+                LEFT JOIN room_amenities ra ON ra.room_id = r.room_id
+                LEFT JOIN amenities a ON a.amenity_id = ra.amenity_id
+                WHERE b.hotel_id = %s
+                  AND r.room_status NOT IN ('MAINTENANCE', 'CLEANING')
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM booking_details bd
+                      JOIN bookings bk ON bd.booking_id = bk.booking_id
+                      WHERE bd.room_id = r.room_id
+                        AND bk.booking_status IN (0, 1, 2)
+                        AND bd.status NOT IN ('CHECKED_OUT', 'CANCELLED')
+                        AND (bk.booking_status <> 0 OR bk.created_at >= NOW() - INTERVAL '5 minutes')
+                        AND bd.checkin_time < %s
+                        AND bd.checkout_time > %s
+                  )
+                GROUP BY r.room_id, r.room_type
+            )
+            SELECT
+                ar.room_type,
+                COUNT(ar.room_id) AS available_count,
+                MIN(ar.amenities_price) AS min_amenities_price
+            FROM avail_rooms ar
+            GROUP BY ar.room_type
         """, (branch_id, co_time, ci_time))
 
+        avail_rows = cur.fetchall()
+        real_avail = {row[0]: int(row[1]) for row in avail_rows}
+        min_amenities_by_type = {row[0]: float(row[2] or 0) for row in avail_rows}
 
-
-        real_avail = {row[0]: int(row[1]) for row in cur.fetchall()}
+        ci_date_str = str(check_in)[:10]
+        cur.execute("""
+            SELECT room_type, price
+            FROM room_seasonal_rates
+            WHERE hotel_id = %s AND start_date <= %s AND end_date >= %s
+        """, (branch_id, ci_date_str, ci_date_str))
+        seasonal_by_type = {row[0]: float(row[1]) for row in cur.fetchall() if row[1] is not None}
 
 
 
@@ -291,47 +255,27 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
                 rtype = p[0]
 
-
-
                 avail_qty = real_avail.get(rtype, 0)
-
-
+                base_unit = seasonal_by_type.get(rtype, float(p[1]) if p[1] else 0.0)
+                unit_price = base_unit + min_amenities_by_type.get(rtype, 0.0)
 
                 branch_rooms.append({
 
-
-
                     "roomType": rtype,
-
-
 
                     "roomTypeName": f"Phòng {rtype} (Cần {needed_qty} phòng cho {adults} người)",
 
-
-
-                    "pricePerNight": float(p[1]) if p[1] else 0,
-
-
+                    "pricePerNight": unit_price,
 
                     "standardCapacity": p[2],
 
-
-
                     "suggestedRooms": needed_qty,
 
-
-
-                    "totalPricePerNight": float(p[1] or 0) * needed_qty,
-
-
+                    "totalPricePerNight": unit_price * needed_qty,
 
                     "availableQty": avail_qty,
 
-
-
                     "hasEnoughRooms": avail_qty >= needed_qty
-
-
 
                 })
 
@@ -365,7 +309,7 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
 
 
-                "availableRooms": branch_rooms,
+                "availableRooms": [r for r in branch_rooms if r["availableQty"] > 0],
                 "cardAction": "SHOW_ROOM_OPTIONS",
                 "promoCode": None,
                 "services": [],
@@ -469,7 +413,8 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
         for p in policies:
             rtype = p[0]
-            price_val = float(p[1]) if p[1] else 0
+            base_unit = seasonal_by_type.get(rtype, float(p[1]) if p[1] else 0.0)
+            price_val = base_unit + min_amenities_by_type.get(rtype, 0.0)
             std_cap = int(p[2] or 0)
             extra_cap = int(p[3] or 0)
             max_cap = std_cap + extra_cap
@@ -536,7 +481,7 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
 
             "currentStep": "SELECT_ROOM",
-            "availableRooms": rooms,
+            "availableRooms": [r for r in rooms if r["availableQty"] > 0],
             "cardAction": "SHOW_ROOM_OPTIONS",
             "promoCode": None,
             "services": [],
@@ -1407,16 +1352,20 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
             LEFT JOIN room_amenities ra ON ra.room_id = r.room_id
             LEFT JOIN amenities a ON a.amenity_id = ra.amenity_id
             WHERE b.hotel_id = %s
-              AND r.room_status = 'READY'
+              AND r.room_status NOT IN ('MAINTENANCE', 'CLEANING')
               AND UPPER(r.room_type) = UPPER(%s)
               AND r.room_id NOT IN (
                   SELECT bd.room_id
                   FROM booking_details bd
-                  WHERE bd.status != 'CANCELLED'
+                  JOIN bookings bk ON bd.booking_id = bk.booking_id
+                  WHERE bd.status NOT IN ('CHECKED_OUT', 'CANCELLED')
+                    AND bk.booking_status IN (0, 1, 2)
+                    AND (bk.booking_status <> 0 OR bk.created_at >= NOW() - INTERVAL '5 minutes')
                     AND bd.checkin_time < %s
                     AND bd.checkout_time > %s
               )
             GROUP BY r.room_id
+            ORDER BY amenities_price ASC, r.room_id ASC
             LIMIT %s
         """, (branch_id, room_type, co_ts, ci_ts, room_qty))
         candidate_rooms = cur.fetchall()
@@ -1831,45 +1780,19 @@ def create_booking(payment_method: str) -> str:
 
 
         WHERE b.hotel_id = %s 
-
-
-
-          AND r.room_status = 'READY'
-
-
-
+          AND r.room_status NOT IN ('MAINTENANCE', 'CLEANING')
           AND r.room_type = %s
-
-
-
           AND r.room_id NOT IN (
-
-
-
               SELECT bd.room_id
-
-
-
               FROM booking_details bd
-
-
-
-              WHERE bd.status != 'CANCELLED'
-
-
-
+              JOIN bookings bk ON bd.booking_id = bk.booking_id
+              WHERE bd.status NOT IN ('CHECKED_OUT', 'CANCELLED')
+                AND bk.booking_status IN (0, 1, 2)
+                AND (bk.booking_status <> 0 OR bk.created_at >= NOW() - INTERVAL '5 minutes')
                 AND bd.checkin_time < %s
-
-
-
                 AND bd.checkout_time > %s
-
-
-
           )
-
-
-
+        ORDER BY (SELECT COALESCE(SUM(a.price), 0) FROM room_amenities ra JOIN amenities a ON a.amenity_id = ra.amenity_id WHERE ra.room_id = r.room_id) ASC, r.room_id ASC
         LIMIT %s
 
 
