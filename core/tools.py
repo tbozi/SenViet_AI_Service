@@ -427,13 +427,12 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
         cur.execute(
             """
-            SELECT room_type, base_price, standard_capacity
+            SELECT room_type, base_price, standard_capacity, COALESCE(max_extra_guests, 0)
             FROM branch_room_policies
             WHERE hotel_id = %s
-              AND (COALESCE(standard_capacity, 0) + COALESCE(max_extra_guests, 0)) >= %s
             ORDER BY base_price ASC
             """,
-            (branch_id, adults),
+            (branch_id,),
         )
 
 
@@ -468,49 +467,45 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
         rooms = []
 
-
-
         for p in policies:
-
-
-
             rtype = p[0]
-
-
-
+            price_val = float(p[1]) if p[1] else 0
+            std_cap = int(p[2] or 0)
+            extra_cap = int(p[3] or 0)
+            max_cap = std_cap + extra_cap
             avail_qty = real_avail.get(rtype, 0)
+            fits_standard = std_cap >= adults
+            fits_with_extra = (not fits_standard) and (max_cap >= adults)
+            is_recommended = (avail_qty > 0) and fits_standard
 
-
+            if avail_qty <= 0:
+                fit_note = "Hết phòng trong khoảng ngày này"
+            elif fits_standard:
+                fit_note = f"Đề xuất · Vừa sức chứa ({std_cap} khách chuẩn)"
+            elif fits_with_extra:
+                fit_note = f"Phù hợp khi ghép thêm khách (chuẩn {std_cap}, tối đa {max_cap} khách)"
+            else:
+                fit_note = f"Sức chứa tối đa {max_cap} khách/phòng (cần đặt nhiều phòng cho {adults} người)"
 
             rooms.append({
-
-
-
                 "roomType": rtype,
-
-
-
                 "roomTypeName": f"Phòng {rtype}",
-
-
-
-                "pricePerNight": float(p[1]) if p[1] else 0,
-
-
-
-                "standardCapacity": p[2],
-
-
-
+                "pricePerNight": price_val,
+                "standardCapacity": std_cap,
+                "maxCapacity": max_cap,
                 "availableQty": avail_qty,
-
-
-
-                "isAvailable": avail_qty > 0
-
-
-
+                "isAvailable": avail_qty > 0,
+                "recommended": is_recommended,
+                "fitsWithExtra": fits_with_extra,
+                "fitNote": fit_note,
             })
+
+        rooms.sort(
+            key=lambda item: (
+                0 if item["recommended"] else (1 if item["isAvailable"] and item["fitsWithExtra"] else (2 if item["isAvailable"] else 3)),
+                item["pricePerNight"],
+            )
+        )
 
 
 
