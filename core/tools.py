@@ -134,22 +134,14 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
 
         ci_time = f"{check_in} 14:00:00" if " " not in check_in else check_in
-
-
-
         co_time = f"{check_out} 12:00:00" if " " not in check_out else check_out
+        from core.clock import get_current_date
+        ci_date_str = str(check_in)[:10]
+        is_today_or_past = ci_date_str <= get_current_date()
+        status_clause = "r.room_status = 'READY'" if is_today_or_past else "r.room_status NOT IN ('MAINTENANCE', 'CLEANING')"
 
-
-
-
-
-
-
-        # Truy vấn số lượng phòng trống thực tế theo từng room_type từ database
-
-
-
-        cur.execute("""
+        # Truy vấn số lượng phòng trống thực tế theo từng room_type từ database (khớp 100% RoomServiceImpl)
+        cur.execute(f"""
             WITH avail_rooms AS (
                 SELECT
                     r.room_id,
@@ -161,7 +153,7 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
                 LEFT JOIN room_amenities ra ON ra.room_id = r.room_id
                 LEFT JOIN amenities a ON a.amenity_id = ra.amenity_id
                 WHERE b.hotel_id = %s
-                  AND r.room_status = 'READY'
+                  AND {status_clause}
                   AND NOT EXISTS (
                       SELECT 1
                       FROM booking_details bd
@@ -187,7 +179,24 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
         real_avail = {row[0]: int(row[1]) for row in avail_rows}
         min_amenities_by_type = {row[0]: float(row[2] or 0) for row in avail_rows}
 
-        ci_date_str = str(check_in)[:10]
+        # Fallback tiền tiện ích tối thiểu cho các hạng phòng tạm hết chỗ để không bị tụt về giá gốc
+        cur.execute("""
+            WITH all_rooms AS (
+                SELECT r.room_id, r.room_type, COALESCE(SUM(a.price), 0) AS amenities_price
+                FROM rooms r
+                JOIN floors f ON r.floor_id = f.floor_id
+                JOIN buildings b ON f.building_id = b.building_id
+                LEFT JOIN room_amenities ra ON ra.room_id = r.room_id
+                LEFT JOIN amenities a ON a.amenity_id = ra.amenity_id
+                WHERE b.hotel_id = %s AND r.room_status NOT IN ('MAINTENANCE', 'CLEANING')
+                GROUP BY r.room_id, r.room_type
+            )
+            SELECT room_type, MIN(amenities_price) FROM all_rooms GROUP BY room_type
+        """, (branch_id,))
+        for rtype_fb, amen_fb in cur.fetchall():
+            if rtype_fb not in min_amenities_by_type:
+                min_amenities_by_type[rtype_fb] = float(amen_fb or 0)
+
         cur.execute("""
             SELECT room_type, price
             FROM room_seasonal_rates
@@ -1358,10 +1367,12 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
         extra_adult_fee = float(policy_row[3] or 0) if policy_row else 0.0
         extra_child_fee = float(policy_row[4] or 0) if policy_row else 0.0
 
-        # 2. Lấy tiền tiện ích (amenities) của đúng các phòng READY sẽ được create_booking chọn
+        # 2. Lấy tiền tiện ích (amenities) của đúng các phòng sẽ được create_booking chọn
+        from core.clock import get_current_date
         ci_ts = f"{check_in}T14:00:00"
         co_ts = f"{check_out}T12:00:00"
-        cur.execute("""
+        calc_status_clause = "r.room_status = 'READY'" if str(check_in)[:10] <= get_current_date() else "r.room_status NOT IN ('MAINTENANCE', 'CLEANING')"
+        cur.execute(f"""
             SELECT r.room_id, COALESCE(SUM(a.price), 0) AS amenities_price
             FROM rooms r
             JOIN floors f ON r.floor_id = f.floor_id
@@ -1369,7 +1380,7 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
             LEFT JOIN room_amenities ra ON ra.room_id = r.room_id
             LEFT JOIN amenities a ON a.amenity_id = ra.amenity_id
             WHERE b.hotel_id = %s
-              AND r.room_status = 'READY'
+              AND {calc_status_clause}
               AND UPPER(r.room_type) = UPPER(%s)
               AND r.room_id NOT IN (
                   SELECT bd.room_id
@@ -1389,8 +1400,9 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
         amenities_per_night_total = sum(float(r[1] or 0) for r in candidate_rooms)
 
         # 3. Tính phụ thu khách phát sinh (khớp RoomPricingCalculator.java & ChatbotBookingServiceImpl.java)
-        total_adults = max(1, int(getattr(state, "adults", None) or (2 * room_qty)))
-        total_children = max(0, int(getattr(state, "children", None) or 0))
+        guests_info = getattr(state, "guests", None) or {}
+        total_adults = max(1, int(guests_info.get("adults") or (2 * room_qty)))
+        total_children = max(0, int(guests_info.get("children") or 0))
         base_adults = total_adults // room_qty
         rem_adults = total_adults % room_qty
         base_children = total_children // room_qty
@@ -1785,28 +1797,16 @@ def create_booking(payment_method: str) -> str:
 
 
 
-        query = """
+        from core.clock import get_current_date
+        book_status_clause = "r.room_status = 'READY'" if str(check_in)[:10] <= get_current_date() else "r.room_status NOT IN ('MAINTENANCE', 'CLEANING')"
 
-
-
+        query = f"""
         SELECT r.room_id
-
-
-
         FROM rooms r
-
-
-
         JOIN floors f ON r.floor_id = f.floor_id
-
-
-
         JOIN buildings b ON f.building_id = b.building_id
-
-
-
-        WHERE b.hotel_id = %s 
-          AND r.room_status = 'READY'
+        WHERE b.hotel_id = %s
+          AND {book_status_clause}
           AND r.room_type = %s
           AND r.room_id NOT IN (
               SELECT bd.room_id
@@ -1820,9 +1820,6 @@ def create_booking(payment_method: str) -> str:
           )
         ORDER BY (SELECT COALESCE(SUM(a.price), 0) FROM room_amenities ra JOIN amenities a ON a.amenity_id = ra.amenity_id WHERE ra.room_id = r.room_id) ASC, r.room_id ASC
         LIMIT %s
-
-
-
         """
 
 
