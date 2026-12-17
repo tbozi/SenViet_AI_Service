@@ -6,6 +6,7 @@ import psycopg2
 from psycopg2.extras import Json
 from config.settings import settings
 import os
+import shutil
 import logging
 
 logger = logging.getLogger(__name__)
@@ -21,11 +22,32 @@ class VectorStoreManager:
 
     def _init_client(self):
         os.makedirs(settings.CHROMA_PERSIST_DIR, exist_ok=True)
-        self.client = chromadb.PersistentClient(path=settings.CHROMA_PERSIST_DIR)
-        self.collection = self.client.get_or_create_collection(
-            name=settings.CHROMA_COLLECTION_NAME,
-            metadata={"hnsw:space": "cosine"}
-        )
+        try:
+            self.client = chromadb.PersistentClient(path=settings.CHROMA_PERSIST_DIR)
+            self.collection = self.client.get_or_create_collection(
+                name=settings.CHROMA_COLLECTION_NAME,
+                metadata={"hnsw:space": "cosine"}
+            )
+        except Exception as exc:
+            logger.warning(
+                "ChromaDB collection incompatible (%s); resetting %s so startup can re-index cleanly.",
+                exc,
+                settings.CHROMA_PERSIST_DIR,
+            )
+            for entry in os.listdir(settings.CHROMA_PERSIST_DIR):
+                entry_path = os.path.join(settings.CHROMA_PERSIST_DIR, entry)
+                if os.path.isdir(entry_path) and not os.path.islink(entry_path):
+                    shutil.rmtree(entry_path, ignore_errors=True)
+                else:
+                    try:
+                        os.remove(entry_path)
+                    except OSError:
+                        pass
+            self.client = chromadb.PersistentClient(path=settings.CHROMA_PERSIST_DIR)
+            self.collection = self.client.get_or_create_collection(
+                name=settings.CHROMA_COLLECTION_NAME,
+                metadata={"hnsw:space": "cosine"}
+            )
 
     def _get_pg_connection(self):
         return psycopg2.connect(
