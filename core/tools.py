@@ -161,7 +161,7 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
                 LEFT JOIN room_amenities ra ON ra.room_id = r.room_id
                 LEFT JOIN amenities a ON a.amenity_id = ra.amenity_id
                 WHERE b.hotel_id = %s
-                  AND r.room_status NOT IN ('MAINTENANCE', 'CLEANING')
+                  AND r.room_status = 'READY'
                   AND NOT EXISTS (
                       SELECT 1
                       FROM booking_details bd
@@ -1352,7 +1352,7 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
             LEFT JOIN room_amenities ra ON ra.room_id = r.room_id
             LEFT JOIN amenities a ON a.amenity_id = ra.amenity_id
             WHERE b.hotel_id = %s
-              AND r.room_status NOT IN ('MAINTENANCE', 'CLEANING')
+              AND r.room_status = 'READY'
               AND UPPER(r.room_type) = UPPER(%s)
               AND r.room_id NOT IN (
                   SELECT bd.room_id
@@ -1780,7 +1780,7 @@ def create_booking(payment_method: str) -> str:
 
 
         WHERE b.hotel_id = %s 
-          AND r.room_status NOT IN ('MAINTENANCE', 'CLEANING')
+          AND r.room_status = 'READY'
           AND r.room_type = %s
           AND r.room_id NOT IN (
               SELECT bd.room_id
