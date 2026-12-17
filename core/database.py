@@ -110,6 +110,24 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
 
 
+        # Lấy tiền tiện ích thấp nhất của các phòng READY theo từng (hotel_id, room_type)
+        cur.execute("""
+            WITH room_amen AS (
+                SELECT b.hotel_id, UPPER(r.room_type) AS room_type, r.room_id, COALESCE(SUM(a.price), 0) AS amen_price
+                FROM rooms r
+                JOIN floors f ON r.floor_id = f.floor_id
+                JOIN buildings b ON f.building_id = b.building_id
+                LEFT JOIN room_amenities ra ON ra.room_id = r.room_id
+                LEFT JOIN amenities a ON a.amenity_id = ra.amenity_id
+                WHERE r.room_status = 'READY'
+                GROUP BY b.hotel_id, UPPER(r.room_type), r.room_id
+            )
+            SELECT hotel_id, room_type, MIN(amen_price) AS min_amen_price
+            FROM room_amen
+            GROUP BY hotel_id, room_type
+        """)
+        min_amen_map = {(int(r['hotel_id']), str(r['room_type']).upper()): int(round(float(r['min_amen_price'] or 0))) for r in cur.fetchall()}
+
         cur.execute("""
 
             SELECT brp.policy_id AS id, brp.room_type, brp.base_price, brp.standard_capacity, 
@@ -138,6 +156,13 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
             rm_info = room_type_meta.get(rt_code, {"vi": f"Phòng {pol['room_type']}", "en": f"{pol['room_type']} Room", "area": 35})
             actual_area = int(pol['area']) if pol.get('area') else rm_info['area']
+            amen_price = min_amen_map.get((int(pol['hotel_id']), rt_code), 0)
+            total_from_price = base_price + amen_price
+            price_line = (
+                f"- Giá phòng từ: {total_from_price:,} VNĐ/đêm (Giá loại phòng {base_price:,} VNĐ + Tiện ích {amen_price:,} VNĐ, đã bao gồm thuế phí).\n"
+                if amen_price > 0
+                else f"- Giá phòng từ: {base_price:,} VNĐ/đêm (Giá loại phòng {base_price:,} VNĐ, tiện ích 0 VNĐ, đã bao gồm thuế phí).\n"
+            )
 
             max_children = pol['max_extra_guests'] if pol['max_extra_guests'] is not None else (2 if rt_code == 'FAMILY' else 1)
 
@@ -151,7 +176,7 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
                 f"- Diện tích: {actual_area} m².\n"
 
-                f"- Giá niêm yết: {base_price:,} VNĐ/đêm (Đã bao gồm thuế phí).\n"
+                f"{price_line}"
 
                 f"- Sức chứa chuẩn: {pol['standard_capacity']} người lớn (cho phép ở thêm tối đa {max_children} khách phụ thu).\n"
 

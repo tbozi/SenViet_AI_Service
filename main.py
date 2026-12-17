@@ -86,6 +86,10 @@ app.include_router(translate.router)
 async def root_ai_chat(request: chat.ChatRequest):
     return await chat.chat_endpoint(request)
 
+@app.post("/ai/ingest", response_model=ingest.IngestResponse, summary="Đồng bộ dữ liệu PostgreSQL sang ChromaDB (Root /ai/ingest)")
+async def root_ai_ingest():
+    return await ingest.trigger_ingestion()
+
 @app.get("/ai/chat/history/{session_id}", summary="Lấy lịch sử hội thoại (Root /ai/chat/history)")
 async def root_get_chat_history(session_id: str):
     return await chat.get_chat_history_endpoint(session_id)
