@@ -259,14 +259,8 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
                 base_unit = seasonal_by_type.get(rtype, float(p[1]) if p[1] else 0.0)
                 amenities_unit = min_amenities_by_type.get(rtype, 0.0)
                 unit_price = base_unit + amenities_unit
-                fmt_base = f"{int(round(base_unit)):,}".replace(",", ".")
-                fmt_amen = f"{int(round(amenities_unit)):,}".replace(",", ".")
                 fmt_unit = f"{int(round(unit_price)):,}".replace(",", ".")
-                price_breakdown = (
-                    f"Giá loại phòng {fmt_base} VNĐ + Tiện ích {fmt_amen} VNĐ = {fmt_unit} VNĐ/đêm"
-                    if amenities_unit > 0
-                    else f"Giá loại phòng {fmt_base} VNĐ/đêm (tiện ích 0 VNĐ)"
-                )
+                price_breakdown = f"{fmt_unit} VNĐ/đêm"
 
                 branch_rooms.append({
 
@@ -431,14 +425,8 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
             base_unit = seasonal_by_type.get(rtype, float(p[1]) if p[1] else 0.0)
             amenities_val = min_amenities_by_type.get(rtype, 0.0)
             price_val = base_unit + amenities_val
-            fmt_base = f"{int(round(base_unit)):,}".replace(",", ".")
-            fmt_amen = f"{int(round(amenities_val)):,}".replace(",", ".")
             fmt_total = f"{int(round(price_val)):,}".replace(",", ".")
-            price_breakdown = (
-                f"Giá loại phòng {fmt_base} VNĐ + Tiện ích {fmt_amen} VNĐ = {fmt_total} VNĐ/đêm"
-                if amenities_val > 0
-                else f"Giá loại phòng {fmt_base} VNĐ/đêm (tiện ích 0 VNĐ)"
-            )
+            price_breakdown = f"{fmt_total} VNĐ/đêm"
             std_cap = int(p[2] or 0)
             extra_cap = int(p[3] or 0)
             area_val = float(p[4]) if len(p) > 4 and p[4] else 0.0

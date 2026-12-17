@@ -158,11 +158,7 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
             actual_area = int(pol['area']) if pol.get('area') else rm_info['area']
             amen_price = min_amen_map.get((int(pol['hotel_id']), rt_code), 0)
             total_from_price = base_price + amen_price
-            price_line = (
-                f"- Giá phòng từ: {total_from_price:,} VNĐ/đêm (Giá loại phòng {base_price:,} VNĐ + Tiện ích {amen_price:,} VNĐ, đã bao gồm thuế phí).\n"
-                if amen_price > 0
-                else f"- Giá phòng từ: {base_price:,} VNĐ/đêm (Giá loại phòng {base_price:,} VNĐ, tiện ích 0 VNĐ, đã bao gồm thuế phí).\n"
-            )
+            price_line = f"- Giá phòng: {total_from_price:,} VNĐ/đêm (Đã bao gồm thuế phí).\n"
 
             max_children = pol['max_extra_guests'] if pol['max_extra_guests'] is not None else (2 if rt_code == 'FAMILY' else 1)
 
