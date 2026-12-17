@@ -41,7 +41,10 @@ COPY . .
 
 ENV HOST=0.0.0.0 \
     PORT=8000 \
-    CHROMA_PERSIST_DIR=/app/chroma_data
+    CHROMA_PERSIST_DIR=/app/chroma_data \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MALLOC_ARENA_MAX=2
 
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

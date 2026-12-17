@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import sys
+import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from config.settings import settings
@@ -14,16 +15,13 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Khởi tạo dữ liệu khi khởi động server
-    print(f"[*] Khởi động {settings.APP_NAME} v{settings.APP_VERSION}...")
+def _warmup_vector_store() -> None:
     try:
         stats = vector_store.get_stats()
         chroma_count = stats.get("total_vectors_in_chroma", 0)
         pg_count = stats.get("total_vectors_in_postgres", 0)
         print(f"[*] Vector Store hiện có: {chroma_count} vectors (ChromaDB), {pg_count} vectors (PostgreSQL).")
-        
+
         if chroma_count == 0:
             print("[*] Vector Database trống, đang tự động nạp dữ liệu từ PostgreSQL...")
             docs = fetch_hotel_knowledge()
@@ -31,15 +29,24 @@ async def lifespan(app: FastAPI):
             print(f"[+] Đã hoàn tất nạp {count} tài liệu vào Vector Database thành công!")
     except Exception as e:
         print(f"[!] Chưa thể đồng bộ Vector Store khi khởi động (có thể DB chưa khởi tạo bảng xong): {e}")
-    
-    # Khởi tạo bảng lưu lịch sử chat, AI CMS & đơn nghỉ phép xếp ca
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Khởi tạo dữ liệu khi khởi động server
+    print(f"[*] Khởi động {settings.APP_NAME} v{settings.APP_VERSION}...")
+
+    # Khởi tạo bảng lưu lịch sử chat, AI CMS & đơn nghỉ phép xếp ca trước để app sẵn sàng ngay
     from core.chat_history import init_chat_tables
     from core.bot_settings import init_ai_cms_tables
     from core.staff_scheduler import init_staff_scheduler_tables
     init_chat_tables()
     init_ai_cms_tables()
     init_staff_scheduler_tables()
-    
+
+    # Nạp Vector Store ở luồng nền để không block cổng 8000 hay gây timeout/OOM lúc startup
+    threading.Thread(target=_warmup_vector_store, daemon=True).start()
+
     yield
     print("[*] Dừng dịch vụ AI...")
 

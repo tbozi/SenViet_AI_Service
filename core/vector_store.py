@@ -70,12 +70,15 @@ class VectorStoreManager:
         texts = [doc["text"] for doc in documents]
         metadatas = [doc["metadata"] for doc in documents]
 
-        # 1. Upsert vào ChromaDB để sinh vector embedding và đánh chỉ mục HNSW
-        self.collection.upsert(
-            ids=ids,
-            documents=texts,
-            metadatas=metadatas
-        )
+        # 1. Upsert vào ChromaDB theo lô nhỏ để tránh tăng RAM đột ngột trên container
+        batch_size = 8
+        for start in range(0, len(ids), batch_size):
+            end = start + batch_size
+            self.collection.upsert(
+                ids=ids[start:end],
+                documents=texts[start:end],
+                metadatas=metadatas[start:end]
+            )
 
         # 2. Lấy vector embeddings vừa sinh ra để lưu vào PostgreSQL
         try:
