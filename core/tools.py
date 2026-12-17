@@ -1293,7 +1293,7 @@ def apply_promotion(promo_code: str) -> str:
 
 
 
-        discount_desc = f"{d_val}%" if d_type == "PERCENTAGE" else f"{int(d_val):,} VNĐ"
+        discount_desc = f"{d_val:g}%" if str(d_type or "").upper() == "PERCENTAGE" else f"{int(d_val):,} VNĐ"
 
 
 
@@ -1369,116 +1369,98 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
 
 
         branch_id = state.branch.get('id', 1) if state.branch else 1
-
-
-
         room_type = state.roomType.get('id', 'STANDARD') if state.roomType else 'STANDARD'
-
-
-
         check_in = state.checkIn if state.checkIn else datetime.now().strftime('%Y-%m-%d')
-
-
-
         check_out = state.checkOut if state.checkOut else (datetime.now() + timedelta(days=nights)).strftime('%Y-%m-%d')
-
-
-
-        
-
-
+        room_qty = max(1, int(room_qty or getattr(state, "roomQty", 1) or 1))
+        effective_promo = (promo_code or getattr(state, "promoCode", None) or "").strip() or None
 
         start_date = datetime.strptime(check_in, '%Y-%m-%d')
-
-
-
         end_date = datetime.strptime(check_out, '%Y-%m-%d')
-
-
-
         nights = max(1, (end_date - start_date).days)
 
-
-
-        
-
-
-
         conn = get_db_connection()
-
-
-
         cur = conn.cursor()
 
+        # 1. Lấy chính sách chi nhánh (base_price + phụ thu người lớn/trẻ em) để khớp 100% với BookingServiceImpl
+        cur.execute("""
+            SELECT base_price, standard_capacity, max_extra_guests, extra_adult_fee, extra_child_fee
+            FROM branch_room_policies
+            WHERE hotel_id = %s AND UPPER(room_type) = UPPER(%s)
+            LIMIT 1
+        """, (branch_id, room_type))
+        policy_row = cur.fetchone()
+        policy_base_price = float(policy_row[0]) if policy_row and policy_row[0] is not None else float(room_price or 0)
+        std_cap = int(policy_row[1]) if policy_row and policy_row[1] is not None else 2
+        max_extra = int(policy_row[2]) if policy_row and policy_row[2] is not None else 0
+        extra_adult_fee = float(policy_row[3] or 0) if policy_row else 0.0
+        extra_child_fee = float(policy_row[4] or 0) if policy_row else 0.0
 
+        # 2. Lấy tiền tiện ích (amenities) của đúng các phòng READY sẽ được create_booking chọn
+        ci_ts = f"{check_in}T14:00:00"
+        co_ts = f"{check_out}T12:00:00"
+        cur.execute("""
+            SELECT r.room_id, COALESCE(SUM(a.price), 0) AS amenities_price
+            FROM rooms r
+            JOIN floors f ON r.floor_id = f.floor_id
+            JOIN buildings b ON f.building_id = b.building_id
+            LEFT JOIN room_amenities ra ON ra.room_id = r.room_id
+            LEFT JOIN amenities a ON a.amenity_id = ra.amenity_id
+            WHERE b.hotel_id = %s
+              AND r.room_status = 'READY'
+              AND UPPER(r.room_type) = UPPER(%s)
+              AND r.room_id NOT IN (
+                  SELECT bd.room_id
+                  FROM booking_details bd
+                  WHERE bd.status != 'CANCELLED'
+                    AND bd.checkin_time < %s
+                    AND bd.checkout_time > %s
+              )
+            GROUP BY r.room_id
+            LIMIT %s
+        """, (branch_id, room_type, co_ts, ci_ts, room_qty))
+        candidate_rooms = cur.fetchall()
+        amenities_per_night_total = sum(float(r[1] or 0) for r in candidate_rooms)
 
-        
+        # 3. Tính phụ thu khách phát sinh (khớp RoomPricingCalculator.java & ChatbotBookingServiceImpl.java)
+        total_adults = max(1, int(getattr(state, "adults", None) or (2 * room_qty)))
+        total_children = max(0, int(getattr(state, "children", None) or 0))
+        base_adults = total_adults // room_qty
+        rem_adults = total_adults % room_qty
+        base_children = total_children // room_qty
+        rem_children = total_children % room_qty
+        extra_fee_per_night_total = 0.0
+        for idx in range(room_qty):
+            r_adults = base_adults + (1 if idx < rem_adults else 0)
+            r_children = base_children + (1 if idx < rem_children else 0)
+            if r_adults == 0 and total_adults > 0:
+                r_adults = 1
+            total_guests = r_adults + r_children
+            if total_guests > std_cap:
+                covered_adults = min(r_adults, std_cap)
+                rem_std_slots = std_cap - covered_adults
+                ex_adults = max(0, r_adults - covered_adults)
+                ex_children = max(0, r_children - rem_std_slots)
+                if ex_adults + ex_children <= max_extra:
+                    extra_fee_per_night_total += ex_adults * extra_adult_fee + ex_children * extra_child_fee
 
-
-
+        # 4. Cộng dồn tiền phòng từng đêm (seasonal rate hoặc base_price) + amenities + phụ thu khách
         current = start_date
-
-
-
-        true_room_subtotal = 0
-
-
-
+        true_room_subtotal = 0.0
         while current < end_date:
-
-
-
             cur.execute("""
-
-
-
-                SELECT price FROM room_seasonal_rates 
-
-
-
-                WHERE hotel_id = %s AND room_type = %s 
-
-
-
-                AND start_date <= %s AND end_date >= %s 
-
-
-
+                SELECT price FROM room_seasonal_rates
+                WHERE hotel_id = %s AND UPPER(room_type) = UPPER(%s)
+                  AND start_date <= %s AND end_date >= %s
                 LIMIT 1
-
-
-
-            """, (branch_id, room_type.upper(), current.strftime('%Y-%m-%d'), current.strftime('%Y-%m-%d')))
-
-
-
+            """, (branch_id, room_type, current.strftime('%Y-%m-%d'), current.strftime('%Y-%m-%d')))
             row = cur.fetchone()
-
-
-
-            if row:
-
-
-
-                true_room_subtotal += float(row[0]) * room_qty
-
-
-
-            else:
-
-
-
-                true_room_subtotal += room_price * room_qty
-
-
-
+            base_daily = float(row[0]) if row and row[0] is not None else policy_base_price
+            true_room_subtotal += (base_daily * room_qty) + amenities_per_night_total + extra_fee_per_night_total
             current += timedelta(days=1)
 
-
-
-            
-
-
+        cur.close()
+        conn.close()
 
         room_subtotal = true_room_subtotal
         subtotal = true_room_subtotal
@@ -1501,16 +1483,14 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
 
         subtotal += services_total
 
-
-
         discount = 0
 
-        if promo_code:
+        if effective_promo:
             conn = get_db_connection()
             cur = conn.cursor()
             cur.execute(
-                "SELECT discount_value, discount_type, type, max_discount_amount, min_booking_value, hotel_id FROM promotions WHERE UPPER(code) = UPPER(%s) AND status = 'ACTIVE' AND deleted = FALSE",
-                (promo_code.strip(),),
+                "SELECT discount_value, discount_type, type, max_discount_amount, min_booking_value, hotel_id FROM promotions WHERE UPPER(code) = UPPER(%s) AND status = 'ACTIVE' AND (deleted = FALSE OR deleted IS NULL)",
+                (effective_promo,),
             )
             promo = cur.fetchone()
             cur.close()
@@ -1525,19 +1505,20 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
                 min_booking_f = float(min_booking or 0)
 
                 hotel_ok = p_hotel_id is None or int(p_hotel_id) == int(branch_id)
-                min_ok = room_subtotal >= min_booking_f if min_booking_f > 0 else True
+                min_ok = subtotal >= min_booking_f if min_booking_f > 0 else True
                 if hotel_ok and min_ok:
                     base_amt = (
                         services_total
                         if p_scope_u == "SERVICE"
                         else (subtotal if p_scope_u == "TOTAL" else room_subtotal)
                     )
-                    if d_type_u == "PERCENTAGE" or "PERCENT" in p_scope_u or val <= 100:
+                    if d_type_u == "PERCENTAGE" or "PERCENT" in p_scope_u:
                         discount = min(round(base_amt * (val / 100.0)), max_val_f)
                     else:
                         discount = min(val, base_amt)
+                    discount = min(discount, subtotal)
 
-        if promo_code and promo_code.strip().upper() == "DEMO2K":
+        if effective_promo and effective_promo.upper() == "DEMO2K":
             discount = max(0, subtotal - 2000)
             total = 2000
         else:
