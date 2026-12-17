@@ -28,50 +28,7 @@ FAQ_CACHE = [
             "Which destination are you planning to visit?"
         ),
     },
-    # 2. Hạng phòng chuẩn hóa (đồng bộ 100% Website & branch_room_policies)
-    {
-        "intent": "ROOM_TYPES",
-        "patterns": [
-            r"(có\s+)?(những\s+)?(các\s+)?hạng\s+phòng(\s+nào)?",
-            r"danh\s+sách\s+(hạng\s+)?phòng",
-            r"tư\s+vấn\s+(hạng\s+)?phòng",
-            r"(các\s+)?loại\s+phòng(\s+khách\s+sạn)?",
-            r"giá\s+các\s+hạng\s+phòng",
-            r"(what|which|list)\s+(are\s+)?(the\s+)?room\s+(types|categories)",
-        ],
-        "reply_vi": (
-            "Dạ, hệ thống chuỗi Khách sạn Sen Việt Luxury hiện cung cấp **4 hạng phòng** tiêu chuẩn cao cấp sau để phục vụ Quý khách:\n\n"
-            "1. **Phòng Tiêu Chuẩn (Standard Room)**\n"
-            "   • Diện tích: 30 m² | Sức chứa chuẩn: 2 người lớn (tối đa thêm 2 khách phụ thu)\n"
-            "   • Giá niêm yết cơ bản: **2.000 VNĐ/đêm** (giá thực tế theo chi nhánh & mùa)\n\n"
-            "2. **Phòng Cao Cấp (Deluxe Room)**\n"
-            "   • Diện tích: 45 m² | Sức chứa chuẩn: 2 người lớn (tối đa thêm 2 khách phụ thu)\n"
-            "   • Giá niêm yết cơ bản: **3.000 VNĐ/đêm**\n\n"
-            "3. **Phòng Gia Đình (Family Room)**\n"
-            "   • Diện tích: 60 m² | Sức chứa chuẩn: 4 người lớn (tối đa thêm 2 khách phụ thu)\n"
-            "   • Giá niêm yết cơ bản: **4.000 VNĐ/đêm**\n\n"
-            "4. **Phòng Thượng Hạng (Suite Room)**\n"
-            "   • Diện tích: 55 m² | Sức chứa chuẩn: 2 người lớn (tối đa thêm 2 khách phụ thu)\n"
-            "   • Giá niêm yết cơ bản: **4.500 VNĐ/đêm**\n\n"
-            "💡 *Khách sạn phục vụ thêm các dịch vụ tùy chọn như Buffet sáng (150.000 VNĐ/suất), đưa đón sân bay, Spa... và miễn phí hồ bơi, phòng gym, bãi đỗ xe 24/7.*"
-        ),
-        "reply_en": (
-            "Sen Việt Luxury Hotels & Resorts offers **4 standardized room categories**:\n\n"
-            "1. **Standard Room**\n"
-            "   • Size: 30 m² | Standard capacity: 2 adults (up to 2 extra guests with surcharge)\n"
-            "   • Base rate: **2,000 VND/night**\n\n"
-            "2. **Deluxe Room**\n"
-            "   • Size: 45 m² | Standard capacity: 2 adults (up to 2 extra guests with surcharge)\n"
-            "   • Base rate: **3,000 VND/night**\n\n"
-            "3. **Family Room**\n"
-            "   • Size: 60 m² | Standard capacity: 4 adults (up to 2 extra guests with surcharge)\n"
-            "   • Base rate: **4,000 VND/night**\n\n"
-            "4. **Suite Room**\n"
-            "   • Size: 55 m² | Standard capacity: 2 adults (up to 2 extra guests with surcharge)\n"
-            "   • Base rate: **4,500 VND/night**\n\n"
-            "💡 *Optional services such as Breakfast Buffet (150,000 VND/serving), airport pickup, and Spa can be added during booking. Swimming pool, gym, Wi-Fi, and 24/7 parking are complimentary.*"
-        ),
-    },
+    # (Đã bỏ cache tĩnh ROOM_TYPES để luôn đọc diện tích, sức chứa và giá realtime từ DB theo từng chi nhánh)
     # 3. Giờ nhận phòng / trả phòng & Phụ thu check-in sớm / check-out trễ (khớp 100% Nội quy hệ thống)
     {
         "intent": "CHECKIN_CHECKOUT_TIME",

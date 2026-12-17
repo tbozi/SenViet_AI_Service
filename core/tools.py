@@ -386,7 +386,7 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
         cur.execute(
             """
-            SELECT room_type, base_price, standard_capacity, COALESCE(max_extra_guests, 0)
+            SELECT room_type, base_price, standard_capacity, COALESCE(max_extra_guests, 0), COALESCE(area, 0)
             FROM branch_room_policies
             WHERE hotel_id = %s
             ORDER BY base_price ASC
@@ -441,6 +441,7 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
             )
             std_cap = int(p[2] or 0)
             extra_cap = int(p[3] or 0)
+            area_val = float(p[4]) if len(p) > 4 and p[4] else 0.0
             max_cap = std_cap + extra_cap
             avail_qty = real_avail.get(rtype, 0)
             fits_standard = std_cap >= adults
@@ -463,6 +464,7 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
                 "amenitiesPricePerNight": amenities_val,
                 "pricePerNight": price_val,
                 "priceBreakdown": price_breakdown,
+                "area": area_val,
                 "standardCapacity": std_cap,
                 "maxCapacity": max_cap,
                 "availableQty": avail_qty,
