@@ -257,7 +257,16 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
                 avail_qty = real_avail.get(rtype, 0)
                 base_unit = seasonal_by_type.get(rtype, float(p[1]) if p[1] else 0.0)
-                unit_price = base_unit + min_amenities_by_type.get(rtype, 0.0)
+                amenities_unit = min_amenities_by_type.get(rtype, 0.0)
+                unit_price = base_unit + amenities_unit
+                fmt_base = f"{int(round(base_unit)):,}".replace(",", ".")
+                fmt_amen = f"{int(round(amenities_unit)):,}".replace(",", ".")
+                fmt_unit = f"{int(round(unit_price)):,}".replace(",", ".")
+                price_breakdown = (
+                    f"Giá loại phòng {fmt_base} VNĐ + Tiện ích {fmt_amen} VNĐ = {fmt_unit} VNĐ/đêm"
+                    if amenities_unit > 0
+                    else f"Giá loại phòng {fmt_base} VNĐ/đêm (tiện ích 0 VNĐ)"
+                )
 
                 branch_rooms.append({
 
@@ -265,7 +274,13 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
                     "roomTypeName": f"Phòng {rtype} (Cần {needed_qty} phòng cho {adults} người)",
 
+                    "basePricePerNight": base_unit,
+
+                    "amenitiesPricePerNight": amenities_unit,
+
                     "pricePerNight": unit_price,
+
+                    "priceBreakdown": price_breakdown,
 
                     "standardCapacity": p[2],
 
@@ -414,7 +429,16 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
         for p in policies:
             rtype = p[0]
             base_unit = seasonal_by_type.get(rtype, float(p[1]) if p[1] else 0.0)
-            price_val = base_unit + min_amenities_by_type.get(rtype, 0.0)
+            amenities_val = min_amenities_by_type.get(rtype, 0.0)
+            price_val = base_unit + amenities_val
+            fmt_base = f"{int(round(base_unit)):,}".replace(",", ".")
+            fmt_amen = f"{int(round(amenities_val)):,}".replace(",", ".")
+            fmt_total = f"{int(round(price_val)):,}".replace(",", ".")
+            price_breakdown = (
+                f"Giá loại phòng {fmt_base} VNĐ + Tiện ích {fmt_amen} VNĐ = {fmt_total} VNĐ/đêm"
+                if amenities_val > 0
+                else f"Giá loại phòng {fmt_base} VNĐ/đêm (tiện ích 0 VNĐ)"
+            )
             std_cap = int(p[2] or 0)
             extra_cap = int(p[3] or 0)
             max_cap = std_cap + extra_cap
@@ -435,7 +459,10 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
             rooms.append({
                 "roomType": rtype,
                 "roomTypeName": f"Phòng {rtype}",
+                "basePricePerNight": base_unit,
+                "amenitiesPricePerNight": amenities_val,
                 "pricePerNight": price_val,
+                "priceBreakdown": price_breakdown,
                 "standardCapacity": std_cap,
                 "maxCapacity": max_cap,
                 "availableQty": avail_qty,
@@ -1395,6 +1422,9 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
 
         # 4. Cộng dồn tiền phòng từng đêm (seasonal rate hoặc base_price) + amenities + phụ thu khách
         current = start_date
+        room_base_subtotal = 0.0
+        amenities_subtotal = 0.0
+        extra_guest_fee_subtotal = 0.0
         true_room_subtotal = 0.0
         while current < end_date:
             cur.execute("""
@@ -1405,6 +1435,9 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
             """, (branch_id, room_type, current.strftime('%Y-%m-%d'), current.strftime('%Y-%m-%d')))
             row = cur.fetchone()
             base_daily = float(row[0]) if row and row[0] is not None else policy_base_price
+            room_base_subtotal += base_daily * room_qty
+            amenities_subtotal += amenities_per_night_total
+            extra_guest_fee_subtotal += extra_fee_per_night_total
             true_room_subtotal += (base_daily * room_qty) + amenities_per_night_total + extra_fee_per_night_total
             current += timedelta(days=1)
 
@@ -1481,6 +1514,9 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
 
         return json.dumps({
             "status": "success",
+            "room_base_subtotal": room_base_subtotal,
+            "amenities_subtotal": amenities_subtotal,
+            "extra_guest_fee_subtotal": extra_guest_fee_subtotal,
             "room_subtotal": room_subtotal,
             "services_total": services_total,
             "subtotal": subtotal,
