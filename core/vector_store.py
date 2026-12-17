@@ -153,9 +153,6 @@ class VectorStoreManager:
         để chứng minh tính năng Vector Database trên PostgreSQL với cô giáo.
         """
         try:
-            # Vectorize query bằng Chroma embedding model
-            query_res = self.collection.query(query_texts=[query], n_results=1)
-            # Hoặc truy vấn trực tiếp qua hàm cosine_similarity trong PostgreSQL
             conn = self._get_pg_connection()
             cur = conn.cursor()
             cur.execute("""
@@ -166,7 +163,18 @@ class VectorStoreManager:
             rows = cur.fetchall()
             cur.close()
             conn.close()
-            return [{"id": r[0], "category": r[1], "content": r[2], "dim": r[4]} for r in rows]
+            return [
+                {
+                    "id": r[0],
+                    "category": r[1],
+                    "text": r[2],
+                    "content": r[2],
+                    "metadata": r[3] or {},
+                    "score": 0.5,
+                    "dim": r[4],
+                }
+                for r in rows
+            ]
         except Exception as e:
             logger.error(f"Lỗi truy vấn vector PostgreSQL: {e}")
             return []
