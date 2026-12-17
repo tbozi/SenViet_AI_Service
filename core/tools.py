@@ -425,7 +425,16 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
 
 
-        cur.execute("SELECT room_type, base_price, standard_capacity FROM branch_room_policies WHERE hotel_id = %s AND standard_capacity >= %s", (branch_id, adults))
+        cur.execute(
+            """
+            SELECT room_type, base_price, standard_capacity
+            FROM branch_room_policies
+            WHERE hotel_id = %s
+              AND (COALESCE(standard_capacity, 0) + COALESCE(max_extra_guests, 0)) >= %s
+            ORDER BY base_price ASC
+            """,
+            (branch_id, adults),
+        )
 
 
 
