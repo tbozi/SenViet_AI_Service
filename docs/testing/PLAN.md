@@ -48,7 +48,7 @@ FE ──POST /api/chat {message, sessionId, history}──► FastAPI
 | `check_availability(branch, checkIn, checkOut, guests)` | `check_availability(branch_id, check_in, check_out, adults, children)` | **`availableQty` hardcode = 5**, không kiểm tra booking trùng ngày, không loại MAINTENANCE, không validate ngày, giá chỉ `base_price` (không tính cuối tuần/lễ) |
 | `list_services(branch)` | `list_services(branch_id)` | **Bỏ qua branch_id** (lấy dịch vụ mọi chi nhánh) |
 | `list_valid_promotions(bookingDraft)` | `list_valid_promotions()` | Chỉ lọc `status='ACTIVE'`; không kiểm tra hạn, đơn tối thiểu, phạm vi, lượt dùng |
-| `calculate_price(bookingDraft)` | `calculate_price(room_price, nights, room_qty, promo_code)` | **LLM truyền `room_price`** → LLM có thể đưa giá sai; dịch vụ luôn tính `adults × nights` cho mọi loại; `FIXED_AMOUNT` không giới hạn; hack `DEMO2K` → tổng 2.000đ |
+| `calculate_price(bookingDraft)` | `calculate_price(room_price, nights, room_qty, promo_code)` | **LLM truyền `room_price`** → LLM có thể đưa giá sai; dịch vụ luôn tính `adults × nights` cho mọi loại; `FIXED_AMOUNT` không giới hạn |
 | `create_booking(bookingDraft)` | `create_booking(payment_method)` | Không idempotent (gọi 2 lần = 2 booking); chọn phòng `LIMIT n` không khóa; fallback ngày cứng `2026-10-15`, tên "Khách Ẩn Danh", SĐT `0000000000` |
 | `create_payment_qr(bookingId)` | `create_payment_qr(booking_id, amount)` | **LLM truyền `amount`** → số tiền QR có thể lệch tổng booking; **khóa PayOS thật hardcode làm giá trị mặc định trong code**; lỗi PayOS → fallback QR VietQR tĩnh thay vì báo lỗi |
 | `get_payment_status(bookingId)` | — | **Thiếu** |
@@ -79,7 +79,7 @@ FE ──POST /api/chat {message, sessionId, history}──► FastAPI
 
 ### 3.5 Các điểm nguy cơ khác (phát hiện khi đọc code)
 
-1. **Quy tắc DEMO2K** trong prompt hiện tại *bắt buộc* AI chấp nhận mã nội bộ, và backend hack `DEMO2K` đặt tổng = 2.000đ. Mâu thuẫn trực tiếp với SC-12, PR-12, ER-06 → **Q2**.
+1. **Đã xử lý DEMO2K:** bỏ quy tắc trong prompt và nhánh ép tổng tiền còn 2.000đ; mã hợp lệ phải được tra từ chương trình khuyến mãi đang hoạt động.
 2. `SecurityConfig` để `permitAll` cho `/api/internal/chatbot/**`, `/bookings/**`, `/orders/**`, `/payment/**`, `/customer/**`... → ai cũng gọi được API booking qua HTTP, không xác thực quyền sở hữu (ảnh hưởng CA-03, CA-05, SC-05, SC-06).
 3. Webhook PayOS: chưa xác minh có kiểm tra chữ ký (`signature`) và idempotent không → kiểm tra ở Giai đoạn 1 (PM-13).
 4. Không có rate limit ở FastAPI lẫn Spring Boot (SC-10).
@@ -164,7 +164,7 @@ pytest (tests/chatbot/)
 - (a) Giữ API cũ cho FE; bên trong FastAPI dùng JSON mục tiêu rồi map sang `reply` + `state` (+ thêm trường `ui_components`, `next_step` không làm vỡ FE). *Đề xuất.*
 - (b) Đổi hẳn API và sửa FE.
 
-**Q2. Mã DEMO2K.** Prompt hiện tại ép AI chấp nhận DEMO2K, backend hack tổng = 2.000đ. Điều này làm Fail SC-12/PR-12/ER-06. Chọn: (a) bỏ hẳn hack, DEMO2K thành mã thật trong bảng promotions (nếu cần demo); (b) chỉ bật DEMO2K qua cờ cấu hình khi demo, tắt trong test; (c) giữ nguyên (chấp nhận Fail).
+**Q2. Mã DEMO2K — đã xử lý.** Đã bỏ quy tắc hardcode trong prompt và nhánh sửa tổng tiền xuống 2.000đ; tool chỉ tính theo mã trong database.
 
 **Q3. Thời gian giữ phòng (`hold_minutes`)**: 5 phút (như hiện tại) hay 15 phút?
 
