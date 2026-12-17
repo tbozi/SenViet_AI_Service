@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from config.settings import settings
 from core.database import get_db_connection
 from core.clock import get_current_date
+from core.shift_email import send_weekly_shift_emails_async
 
 _LEAVE_TABLE_INITIALIZED = False
 
@@ -450,6 +451,7 @@ Nếu không có thì để mảng rỗng []. Không thêm giải thích ngoài 
             conn.commit()
             cur.close()
             conn.close()
+            send_weekly_shift_emails_async(hotel_id, hotel["name"], week_start, week_end)
 
         # 6. Tổng hợp giải trình thông minh
         explanation_lines = [
