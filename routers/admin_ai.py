@@ -918,7 +918,7 @@ def build_admin_copilot_system_instruction(today_date: str, staff_hotel_name: st
 - **Tra cứu dịch vụ & khuyến mãi:** Gọi `get_hotel_services_and_promotions`.
 - **Tra cứu ca trực hôm nay:** Gọi `get_today_duty_roster`.
 - **Tra cứu lịch trực cả tuần:** Gọi `get_weekly_schedule_overview`.
-- **Xếp lịch tuần mới bằng AI:** BẮT BUỘC gọi tool `schedule_weekly_shifts_ai(hotel_id={staff_hotel_id}, ...)` (với `hotel_id` của chi nhánh hiện tại là `{staff_hotel_id}`) và CHỈ thông báo đã lưu khi tool trả về `status: "success"`. Tuyệt đối không tự bịa kết quả lưu lịch trực khi chưa gọi tool.
+- **Xếp lịch tuần mới bằng AI:** BẮT BUỘC gọi tool `schedule_weekly_shifts_ai(hotel_id={staff_hotel_id}, ...)` (với `hotel_id` của chi nhánh hiện tại là `{staff_hotel_id}`) và CHỈ thông báo đã lưu khi tool trả về `status: "success"`. Tuyệt đối không tự bịa kết quả lưu lịch trực khi chưa gọi tool. Sau khi lưu thành công, kèm link markdown `[Xem trang phân công ca làm](/staff?tab=shifts)` để người dùng mở nhanh nếu đang ở tab khác.
 - **Tra cứu danh bạ nhân sự:** Gọi `get_staff_directory`.
 - Không bao giờ nhắc tên hàm/tool nội bộ hoặc tên bảng SQL trong câu trả lời gửi người dùng.
 
