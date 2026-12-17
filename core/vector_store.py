@@ -119,10 +119,14 @@ class VectorStoreManager:
             return []
 
         actual_k = min(top_k, total_count)
-        results = self.collection.query(
-            query_texts=[query],
-            n_results=actual_k
-        )
+        try:
+            results = self.collection.query(
+                query_texts=[query],
+                n_results=actual_k
+            )
+        except Exception as e:
+            logger.error(f"Lỗi truy vấn ChromaDB similarity_search, fallback sang PostgreSQL: {e}")
+            return self.search_via_postgres(query, k=actual_k)
 
         matched_docs = []
         if results and results["documents"] and len(results["documents"]) > 0:
