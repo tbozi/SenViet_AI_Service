@@ -22,11 +22,10 @@ def _warmup_vector_store() -> None:
         pg_count = stats.get("total_vectors_in_postgres", 0)
         print(f"[*] Vector Store hiện có: {chroma_count} vectors (ChromaDB), {pg_count} vectors (PostgreSQL).")
 
-        if chroma_count == 0:
-            print("[*] Vector Database trống, đang tự động nạp dữ liệu từ PostgreSQL...")
-            docs = fetch_hotel_knowledge()
-            count = vector_store.index_documents(docs)
-            print(f"[+] Đã hoàn tất nạp {count} tài liệu vào Vector Database thành công!")
+        print("[*] Đang tự động đồng bộ dữ liệu mới nhất từ PostgreSQL sang Vector Database...")
+        docs = fetch_hotel_knowledge()
+        count = vector_store.index_documents(docs)
+        print(f"[+] Đã hoàn tất đồng bộ {count} tài liệu vào Vector Database thành công!")
     except Exception as e:
         print(f"[!] Chưa thể đồng bộ Vector Store khi khởi động (có thể DB chưa khởi tạo bảng xong): {e}")
 

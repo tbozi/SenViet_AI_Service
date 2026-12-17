@@ -380,7 +380,7 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
         cur.execute(
             """
-            SELECT room_type, base_price, standard_capacity, COALESCE(max_extra_guests, 0), COALESCE(area, 0)
+            SELECT room_type, base_price, standard_capacity, COALESCE(max_extra_guests, 0), COALESCE(room_area, 0)
             FROM branch_room_policies
             WHERE hotel_id = %s
             ORDER BY base_price ASC

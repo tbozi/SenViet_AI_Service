@@ -132,7 +132,7 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
             SELECT brp.policy_id AS id, brp.room_type, brp.base_price, brp.standard_capacity, 
 
-                   brp.extra_adult_fee, brp.extra_child_fee, brp.max_extra_guests, brp.area,
+                   brp.extra_adult_fee, brp.extra_child_fee, brp.max_extra_guests, brp.room_area,
 
                    h.name AS hotel_name, h.id AS hotel_id, h.province_name, h.address
 
@@ -155,7 +155,7 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
             rt_code = (pol['room_type'] or '').upper()
 
             rm_info = room_type_meta.get(rt_code, {"vi": f"Phòng {pol['room_type']}", "en": f"{pol['room_type']} Room", "area": 35})
-            actual_area = int(pol['area']) if pol.get('area') else rm_info['area']
+            actual_area = int(pol['room_area']) if pol.get('room_area') else rm_info['area']
             amen_price = min_amen_map.get((int(pol['hotel_id']), rt_code), 0)
             total_from_price = base_price + amen_price
             price_line = f"- Giá phòng: {total_from_price:,} VNĐ/đêm (Đã bao gồm thuế phí).\n"
