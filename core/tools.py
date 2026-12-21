@@ -1,7 +1,8 @@
 import json
 import os
+import re
 
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 
 def _backend_url() -> str:
@@ -21,7 +22,7 @@ from core.state_manager import state_manager
 
 
 
-from core.context import current_session_id
+from core.context import current_session_id, current_user_message, current_chat_history
 
 
 
@@ -105,38 +106,168 @@ def list_branches() -> str:
 
 
 
-def check_availability(branch_id: int, check_in: str, check_out: str, adults: int, children: int = 0) -> str:
+_DATE_MENTION_RE = re.compile(
+    r"(\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?"
+    r"|ngày\s+\d{1,2}"
+    r"|\b(hôm nay|ngày mai|mai|mốt|cuối tuần|tuần sau|tuần tới|tuần này|tháng sau|tháng tới|today|tomorrow|tonight|weekend|next week)\b"
+    r"|\d+\s*(đêm|nights?)\b)",
+    re.IGNORECASE,
+)
+
+_GUEST_MENTION_RE = re.compile(
+    r"(\d+\s*(người lớn|trẻ em|người|khách|adults?|children|kids?|guests?|people|pax)\b"
+    r"|\b(đoàn\s+\d+|một mình|1 mình|cặp đôi|hai vợ chồng|gia đình\s+\d+)\b)",
+    re.IGNORECASE,
+)
+
+_ROOM_QTY_RE = re.compile(r"\b(\d+)\s*(?:phòng|rooms?)\b", re.IGNORECASE)
 
 
+def _extract_room_type_from_text(text: str) -> Optional[str]:
+    low = (text or "").lower()
+    if any(k in low for k in ["tiêu chuẩn", "tieu chuan", "standard"]):
+        return "STANDARD"
+    if any(k in low for k in ["gia đình", "gia dinh", "family"]):
+        return "FAMILY"
+    if any(k in low for k in ["deluxe", "cao cấp", "cao cap"]):
+        return "DELUXE"
+    if any(k in low for k in ["suite", "thượng hạng", "thuong hang"]):
+        return "SUITE"
+    return None
 
-    """Kiểm tra phòng trống thực tế tại một chi nhánh qua Database theo ngày và số người."""
+
+def _extract_room_qty_from_text(text: str) -> Optional[int]:
+    m = _ROOM_QTY_RE.search(text or "")
+    if m:
+        val = int(m.group(1))
+        if val >= 1:
+            return val
+    return None
 
 
+def _conversation_user_text() -> str:
+    parts = []
+    for h in (current_chat_history.get() or []):
+        if isinstance(h, dict) and h.get("role") == "user" and h.get("content"):
+            parts.append(str(h["content"]))
+    cur_msg = current_user_message.get() or ""
+    if cur_msg:
+        parts.append(str(cur_msg))
+    return " ".join(parts)
 
+
+def _format_vnd(amount: float) -> str:
+    return f"{int(round(float(amount or 0))):,}".replace(",", ".") + " VND"
+
+
+def check_availability(
+    branch_id: int,
+    check_in: str = "",
+    check_out: str = "",
+    adults: int = 0,
+    children: int = 0,
+    room_qty: int = 1,
+    requested_room_type: str = "",
+) -> str:
+    """Kiểm tra phòng trống thực tế tại một chi nhánh qua Database theo ngày, số khách, số lượng phòng và hạng phòng mong muốn."""
     try:
+        from datetime import datetime as _dt
 
+        branch_id = int(round(float(branch_id))) if branch_id is not None else 1
+        adults = max(0, int(round(float(adults or 0))))
+        children = max(0, int(round(float(children or 0))))
+        room_qty = max(1, int(round(float(room_qty or 1))))
+        req_rtype = (requested_room_type or "").strip().upper() or None
 
+        sid = current_session_id.get()
+        st_cur = state_manager.get_state(sid) if sid else None
+        user_text = _conversation_user_text()
+
+        # Đồng bộ số phòng & hạng phòng từ tin nhắn nếu LLM không truyền đúng
+        msg_qty = _extract_room_qty_from_text(current_user_message.get() or "")
+        if msg_qty and room_qty == 1 and msg_qty > 1:
+            room_qty = msg_qty
+        elif st_cur and getattr(st_cur, "roomQty", 1) > 1 and room_qty == 1:
+            room_qty = int(st_cur.roomQty)
+
+        if not req_rtype:
+            req_rtype = _extract_room_type_from_text(current_user_message.get() or "") or (
+                getattr(st_cur, "requestedRoomType", None) if st_cur else None
+            )
+
+        # Không suy diễn số khách từ số phòng nếu khách chưa nói số người
+        has_guest_info = bool(
+            (st_cur and (st_cur.guests or {}).get("adults", 0) > 0)
+            or _GUEST_MENTION_RE.search(user_text)
+        )
+        if not has_guest_info:
+            adults = 0
+            children = 0
+
+        # Không tự điền ngày mặc định nếu khách chưa cung cấp ngày nhận/trả
+        has_date_info = bool(
+            (st_cur and st_cur.checkIn and st_cur.checkOut)
+            or _DATE_MENTION_RE.search(user_text)
+        )
+        check_in_clean = (check_in or "").strip()
+        check_out_clean = (check_out or "").strip()
+        valid_dates = False
+        nights = 1
+        if has_date_info and check_in_clean and check_out_clean:
+            try:
+                d_in = _dt.strptime(check_in_clean[:10], "%Y-%m-%d")
+                d_out = _dt.strptime(check_out_clean[:10], "%Y-%m-%d")
+                if d_out > d_in:
+                    valid_dates = True
+                    nights = int((d_out - d_in).days)
+            except Exception:
+                valid_dates = False
+
+        if not valid_dates:
+            conn_b = get_db_connection()
+            cur_b = conn_b.cursor()
+            cur_b.execute("SELECT name FROM hotels WHERE id = %s", (branch_id,))
+            hname_b = cur_b.fetchone()
+            cur_b.close()
+            conn_b.close()
+            missing_fields = ["ngày nhận phòng", "ngày trả phòng"]
+            if adults <= 0:
+                missing_fields.append("tổng số khách")
+            _update_state({
+                "branch": {"id": branch_id, "name": hname_b[0] if hname_b else "Chi nhánh Sen Việt"},
+                "checkIn": None,
+                "checkOut": None,
+                "guests": {"adults": adults, "children": children},
+                "roomQty": room_qty,
+                "requestedRoomType": req_rtype,
+                "availableRooms": [],
+                "cardAction": None,
+            })
+            return json.dumps({
+                "status": "missing_info",
+                "missing": missing_fields,
+                "recorded": {
+                    "branch_id": branch_id,
+                    "branch_name": hname_b[0] if hname_b else "",
+                    "room_qty": room_qty,
+                    "requested_room_type": req_rtype,
+                    "guests_adults": adults if adults > 0 else None,
+                },
+                "message": (
+                    f"Chưa thể kiểm tra phòng trống vì khách chưa cung cấp: {', '.join(missing_fields)}. "
+                    "KHÔNG tự điền ngày mặc định và KHÔNG gợi ý hạng phòng khác. "
+                    "Hãy xác nhận ngắn gọn thông tin đã ghi nhận và chỉ hỏi phần còn thiếu."
+                ),
+            }, ensure_ascii=False)
 
         conn = get_db_connection()
-
-
-
         cur = conn.cursor()
 
-
-
-
-
-
-
         # Mốc thời gian check-in / check-out
-
-
-
-        ci_time = f"{check_in} 14:00:00" if " " not in check_in else check_in
-        co_time = f"{check_out} 12:00:00" if " " not in check_out else check_out
+        ci_time = f"{check_in_clean} 14:00:00" if " " not in check_in_clean else check_in_clean
+        co_time = f"{check_out_clean} 12:00:00" if " " not in check_out_clean else check_out_clean
         from core.clock import get_current_date
-        ci_date_str = str(check_in)[:10]
+        ci_date_str = str(check_in_clean)[:10]
         is_today_or_past = ci_date_str <= get_current_date()
         status_clause = "r.room_status = 'READY'" if is_today_or_past else "r.room_status NOT IN ('MAINTENANCE', 'CLEANING')"
 
@@ -210,175 +341,115 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
 
 
-        # Nếu số khách vượt quá sức chứa tối đa của 1 phòng đơn (> 4 người)
-
-
-
-        if adults > 4:
-
-
-
-            cur.execute("SELECT room_type, base_price, standard_capacity FROM branch_room_policies WHERE hotel_id = %s ORDER BY standard_capacity DESC", (branch_id,))
-
-
-
+        # Nếu số khách > 4 hoặc khách yêu cầu đặt nhiều phòng (room_qty > 1)
+        if adults > 4 or room_qty > 1:
+            cur.execute(
+                """
+                SELECT room_type, base_price, standard_capacity, COALESCE(max_extra_guests, 0), COALESCE(room_area, 0)
+                FROM branch_room_policies
+                WHERE hotel_id = %s
+                ORDER BY base_price ASC
+                """,
+                (branch_id,),
+            )
             policies = cur.fetchall()
-
-
-
             cur.execute("SELECT name FROM hotels WHERE id = %s", (branch_id,))
-
-
-
             hname = cur.fetchone()
-
-
-
             cur.close()
-
-
-
             conn.close()
 
-
-
-            
-
-
-
             branch_rooms = []
-
-
-
             for p in policies:
-
-
-
-                cap = max(1, p[2])
-
-
-
-                needed_qty = max(1, (adults + cap - 1) // cap)
-
-
-
                 rtype = p[0]
+                std_cap = max(1, int(p[2] or 1))
+                extra_cap = max(0, int(p[3] or 0))
+                max_cap = int(std_cap + extra_cap)
+                area_val = float(p[4]) if len(p) > 4 and p[4] else 0.0
+                if adults > 0:
+                    needed_qty = int(max(room_qty, (adults + max_cap - 1) // max_cap))
+                else:
+                    needed_qty = int(room_qty)
 
-                avail_qty = real_avail.get(rtype, 0)
+                avail_qty = int(real_avail.get(rtype, 0))
                 base_unit = seasonal_by_type.get(rtype, float(p[1]) if p[1] else 0.0)
                 amenities_unit = min_amenities_by_type.get(rtype, 0.0)
                 unit_price = base_unit + amenities_unit
-                fmt_unit = f"{int(round(unit_price)):,}".replace(",", ".")
-                price_breakdown = f"{fmt_unit} VNĐ/đêm"
+                total_per_night = unit_price * needed_qty
+                total_for_stay = total_per_night * nights
+                has_enough = bool(avail_qty > 0 and avail_qty >= needed_qty)
 
                 branch_rooms.append({
-
                     "roomType": rtype,
-
-                    "roomTypeName": f"Phòng {rtype} (Cần {needed_qty} phòng cho {adults} người)",
-
+                    "roomTypeName": f"Phòng {rtype} ({needed_qty} phòng)",
                     "basePricePerNight": base_unit,
-
                     "amenitiesPricePerNight": amenities_unit,
-
                     "pricePerNight": unit_price,
-
-                    "priceBreakdown": price_breakdown,
-
-                    "standardCapacity": p[2],
-
+                    "priceBreakdown": f"{_format_vnd(unit_price)}/phòng/đêm",
+                    "area": area_val,
+                    "standardCapacity": std_cap,
+                    "maxExtraGuests": extra_cap,
+                    "maxCapacity": max_cap,
+                    "capacityText": f"Chuẩn {std_cap} khách · Tối đa {max_cap} khách",
                     "suggestedRooms": needed_qty,
-
-                    "totalPricePerNight": unit_price * needed_qty,
-
+                    "nights": nights,
+                    "totalPricePerNight": total_per_night,
+                    "totalForStay": total_for_stay,
+                    "totalForStayFormatted": f"{_format_vnd(total_for_stay)} ({needed_qty} phòng × {nights} đêm)",
                     "availableQty": avail_qty,
-
-                    "hasEnoughRooms": avail_qty >= needed_qty
-
+                    "isAvailable": has_enough,
+                    "hasEnoughRooms": has_enough,
                 })
 
-
-
-            
-
-
+            # Tôn trọng hạng phòng khách chọn và không hiện nút đặt cho số lượng vượt tồn kho
+            if req_rtype:
+                branch_rooms.sort(key=lambda r: (0 if r["roomType"] == req_rtype else 1, r["pricePerNight"]))
+                req_match = next((r for r in branch_rooms if r["roomType"] == req_rtype), None)
+                if req_match and req_match["hasEnoughRooms"]:
+                    card_rooms = [req_match]
+                else:
+                    card_rooms = []
+            else:
+                card_rooms = [r for r in branch_rooms if r["hasEnoughRooms"]]
 
             _update_state({
-
-
-
                 "branch": {"id": branch_id, "name": hname[0] if hname else "Chi nhánh Sen Việt"},
-
-
-
-                "checkIn": check_in,
-
-
-
-                "checkOut": check_out,
-
-
-
+                "checkIn": check_in_clean,
+                "checkOut": check_out_clean,
                 "guests": {"adults": adults, "children": children},
-
-
-
                 "currentStep": "SELECT_ROOM",
-
-
-
-                "availableRooms": [r for r in branch_rooms if r["availableQty"] > 0],
-                "cardAction": "SHOW_ROOM_OPTIONS",
+                "roomQty": room_qty,
+                "requestedRoomType": req_rtype,
+                "availableRooms": card_rooms,
+                "cardAction": "SHOW_ROOM_OPTIONS" if card_rooms else None,
                 "promoCode": None,
                 "services": [],
-                "isConfirmed": False
-
-
-
+                "isConfirmed": False,
             })
 
-
-
-            
-
-
+            insufficient = [
+                {"roomType": r["roomType"], "availableQty": r["availableQty"], "requestedQty": r["suggestedRooms"]}
+                for r in branch_rooms if not r["hasEnoughRooms"]
+            ]
+            msg_parts = [f"Đã kiểm tra phòng trống tại {hname[0] if hname else 'chi nhánh'} ({check_in_clean} đến {check_out_clean}, {nights} đêm)."]
+            if req_rtype:
+                req_match = next((r for r in branch_rooms if r["roomType"] == req_rtype), None)
+                if req_match and not req_match["hasEnoughRooms"]:
+                    msg_parts.append(
+                        f"Hạng {req_rtype} khách chọn chỉ còn {req_match['availableQty']} phòng trống (khách yêu cầu {req_match['suggestedRooms']} phòng). "
+                        "Hãy nêu rõ số phòng còn lại và đưa các lựa chọn thay thế (đặt số phòng còn lại, kết hợp hạng khác, đổi ngày hoặc chi nhánh khác)."
+                    )
 
             return json.dumps({
-
-
-
                 "status": "success",
-
-
-
                 "is_multi_room": True,
-
-
-
-                "message": f"Số lượng khách ({adults} người) vượt quá sức chứa tối đa của 1 phòng đơn (hạng FAMILY chứa tối đa 4 người). Hệ thống Sen Việt hỗ trợ đặt nhiều phòng (2, 3, 4 phòng) trực tiếp trên chat.",
-
-
-
-                "max_single_room_capacity": 4,
-
-
-
+                "requested_rooms": room_qty,
+                "requested_room_type": req_rtype,
                 "requested_adults": adults,
-
-
-
+                "nights": nights,
                 "branch_name": hname[0] if hname else "",
-
-
-
+                "insufficient_types": insufficient,
                 "available_room_types": branch_rooms,
-
-
-
-                "guidance": f"Hãy giải thích rằng 1 phòng đơn tối đa 4 người (hạng Family). Đề xuất ngay các phương án chia phòng để khách đặt TRỰC TIẾP TRÊN CHAT: Phương án 1: Đặt {max(1, (adults+3)//4)} phòng Family (mỗi phòng 4 người); Phương án 2: Đặt {max(1, (adults+1)//2)} phòng Deluxe hoặc Standard (mỗi phòng 2 người). Khi khách đồng ý phương án nào, hãy gọi tool select_room_and_services với đúng room_qty (ví dụ 2 phòng Family) để chốt đơn ngay trên chat. KHÔNG bắt khách gọi hotline để đặt phòng thứ 2."
-
-
-
+                "message": " ".join(msg_parts),
             }, ensure_ascii=False)
 
 
@@ -434,26 +505,29 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
             base_unit = seasonal_by_type.get(rtype, float(p[1]) if p[1] else 0.0)
             amenities_val = min_amenities_by_type.get(rtype, 0.0)
             price_val = base_unit + amenities_val
-            fmt_total = f"{int(round(price_val)):,}".replace(",", ".")
-            price_breakdown = f"{fmt_total} VNĐ/đêm"
+            price_breakdown = f"{_format_vnd(price_val)}/phòng/đêm"
             std_cap = int(p[2] or 0)
             extra_cap = int(p[3] or 0)
             area_val = float(p[4]) if len(p) > 4 and p[4] else 0.0
-            max_cap = std_cap + extra_cap
-            avail_qty = real_avail.get(rtype, 0)
-            fits_standard = std_cap >= adults
+            max_cap = int(std_cap + extra_cap)
+            avail_qty = int(real_avail.get(rtype, 0))
+            has_enough = bool(avail_qty >= room_qty and avail_qty > 0)
+            fits_standard = (adults == 0) or (std_cap >= adults)
             fits_with_extra = (not fits_standard) and (max_cap >= adults)
-            is_recommended = (avail_qty > 0) and fits_standard
+            is_recommended = has_enough and fits_standard
 
             if avail_qty <= 0:
                 fit_note = "Hết phòng trong khoảng ngày này"
+            elif not has_enough:
+                fit_note = f"Chỉ còn {avail_qty} phòng trống (không đủ {room_qty} phòng)"
             elif fits_standard:
-                fit_note = f"Đề xuất · Vừa sức chứa ({std_cap} khách chuẩn)"
+                fit_note = f"Chuẩn {std_cap} khách · Tối đa {max_cap} khách"
             elif fits_with_extra:
-                fit_note = f"Phù hợp khi ghép thêm khách (chuẩn {std_cap}, tối đa {max_cap} khách)"
+                fit_note = f"Chuẩn {std_cap} khách · Tối đa {max_cap} khách (có phụ thu khách thêm)"
             else:
-                fit_note = f"Sức chứa tối đa {max_cap} khách/phòng (cần đặt nhiều phòng cho {adults} người)"
+                fit_note = f"Tối đa {max_cap} khách/phòng (cần đặt thêm phòng cho {adults} khách)"
 
+            total_for_stay = price_val * room_qty * nights
             rooms.append({
                 "roomType": rtype,
                 "roomTypeName": f"Phòng {rtype}",
@@ -463,9 +537,15 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
                 "priceBreakdown": price_breakdown,
                 "area": area_val,
                 "standardCapacity": std_cap,
+                "maxExtraGuests": extra_cap,
                 "maxCapacity": max_cap,
+                "capacityText": f"Chuẩn {std_cap} khách · Tối đa {max_cap} khách",
+                "nights": nights,
+                "totalForStay": total_for_stay,
+                "totalForStayFormatted": f"{_format_vnd(total_for_stay)} ({room_qty} phòng × {nights} đêm)",
                 "availableQty": avail_qty,
-                "isAvailable": avail_qty > 0,
+                "isAvailable": has_enough,
+                "hasEnoughRooms": has_enough,
                 "recommended": is_recommended,
                 "fitsWithExtra": fits_with_extra,
                 "fitNote": fit_note,
@@ -473,42 +553,29 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
 
         rooms.sort(
             key=lambda item: (
+                0 if (req_rtype and item["roomType"] == req_rtype) else 1,
                 0 if item["recommended"] else (1 if item["isAvailable"] and item["fitsWithExtra"] else (2 if item["isAvailable"] else 3)),
                 item["pricePerNight"],
             )
         )
 
-
-
-            
-
-
+        if req_rtype:
+            req_match = next((r for r in rooms if r["roomType"] == req_rtype), None)
+            card_rooms = [req_match] if (req_match and req_match["hasEnoughRooms"]) else []
+        else:
+            card_rooms = [r for r in rooms if r["hasEnoughRooms"]]
 
         _update_state({
-
-
-
             "branch": {"id": branch_id, "name": hname[0] if hname else "Chi nhánh Sen Việt"},
-
             "hotelId": branch_id,
-
-
-
-            "checkIn": check_in,
-
-
-
-            "checkOut": check_out,
-
-
-
+            "checkIn": check_in_clean,
+            "checkOut": check_out_clean,
             "guests": {"adults": adults, "children": children},
-
-
-
             "currentStep": "SELECT_ROOM",
-            "availableRooms": [r for r in rooms if r["availableQty"] > 0],
-            "cardAction": "SHOW_ROOM_OPTIONS",
+            "roomQty": room_qty,
+            "requestedRoomType": req_rtype,
+            "availableRooms": card_rooms,
+            "cardAction": "SHOW_ROOM_OPTIONS" if card_rooms else None,
             "promoCode": None,
             "services": [],
             "isConfirmed": False,
@@ -518,43 +585,19 @@ def check_availability(branch_id: int, check_in: str, check_out: str, adults: in
             "qrUrl": None,
             "checkoutUrl": None,
             "status": "IDLE",
-            "paymentMethod": None
-
-
-
+            "paymentMethod": None,
         })
 
-
-
-            
-
-
-
         return json.dumps({
-
-
-
             "status": "success",
-
-
-
             "branch_id": branch_id,
-
-
-
             "branch_name": hname[0] if hname else "",
-
-
-
-            "check_in": check_in,
-
-
-
-            "check_out": check_out,
-
-
-
-            "rooms": rooms
+            "check_in": check_in_clean,
+            "check_out": check_out_clean,
+            "nights": nights,
+            "requested_rooms": room_qty,
+            "requested_room_type": req_rtype,
+            "rooms": rooms,
 
 
 

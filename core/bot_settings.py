@@ -252,7 +252,12 @@ def extract_chips_and_clean_reply(
         reply_text = _CHIPS_PATTERN.sub("", reply_text).rstrip()
 
     if chips:
-        return reply_text, chips
+        req_rtype = str((state or {}).get("requestedRoomType") or "").upper()
+        if req_rtype:
+            other_types = [t for t in ("standard", "deluxe", "family", "suite") if t != req_rtype.lower()]
+            chips = [c for c in chips if not any(ot in c.lower() for ot in other_types)]
+        if chips:
+            return reply_text, chips
 
     # Fallback ngữ cảnh thông minh nếu Gemini không tự sinh [CHIPS: ...]
     lower = reply_text.lower()
@@ -317,6 +322,12 @@ def extract_chips_and_clean_reply(
             ["Pay via QR (PayOS)", "Pay at hotel", "Edit details"]
             if is_en
             else ["Thanh toán QR (PayOS)", "Thanh toán tại khách sạn", "Chỉnh sửa thông tin"]
+        )
+    elif not st.get("checkIn") and st.get("requestedRoomType"):
+        chips = (
+            ["Today to tomorrow", "This weekend", "Provide dates & guests"]
+            if is_en
+            else ["Nhận hôm nay, trả ngày mai", "Cuối tuần này", "Nhập ngày và số khách"]
         )
     elif card_action == "SHOW_ROOM_OPTIONS" or (
         any(k in lower for k in ["standard", "deluxe", "suite", "family"])

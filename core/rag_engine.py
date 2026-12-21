@@ -5,7 +5,7 @@ from config.settings import settings
 from core.clock import get_current_date
 from core.vector_store import vector_store
 from core.state_manager import state_manager
-from core.context import current_session_id
+from core.context import current_session_id, current_user_message, current_chat_history
 from core.bot_settings import (
     get_bot_settings,
     build_consultative_instruction,
@@ -77,25 +77,17 @@ Mục tiêu của bạn là tư vấn, giải đáp thắc mắc và hỗ trợ 
   Bạn BẮT BUỘC gọi `check_availability()` (hoặc đọc đúng dữ liệu DB của chi nhánh) để lấy **diện tích (`area` m²), sức chứa chuẩn (`standardCapacity`), sức chứa tối đa (`maxCapacity`), và tổng giá phòng (`pricePerNight`)** theo đúng chi nhánh hiện tại — chỉ ghi tổng giá phòng/đêm, không cần tách công thức cộng từng khoản, và TUYỆT ĐỐI KHÔNG tự bịa hay dùng con số diện tích/giá cũ khác với dữ liệu tool trả về.
   * Lưu ý về ngữ cảnh chi nhánh: Nếu State đang có thông tin chi nhánh (ví dụ branch.name là 'An Giang', 'Tràm Chim'...), bạn hãy mở đầu: "Dạ, tại chi nhánh [Tên chi nhánh], Sen Việt Luxury cung cấp các hạng phòng..." để đồng bộ chính xác với trang khách sạn mà khách hàng đang xem!
 
-- Sức chứa tối đa của MỘT phòng đơn tại tất cả chi nhánh Sen Việt là 4 người lớn (Hạng phòng FAMILY: tối đa 4 người). Khách sạn KHÔNG CÓ phòng đơn nào đủ cho 6 hoặc 8 người trong một phòng.
-- HỆ THỐNG SEN VIỆT HOÀN TOÀN HỖ TRỢ ĐẶT NHIỀU PHÒNG (2 PHÒNG, 3 PHÒNG, 4 PHÒNG) TRỰC TIẾP NGAY TRÊN KHUNG CHAT CHO KHÁCH TỪ ĐẦU ĐẾN CUỐI. TUYỆT ĐỐI KHÔNG BẮT KHÁCH GỌI HOTLINE HAY CHỜ NHÂN VIÊN ĐỂ ĐẶT PHÒNG THỨ HAI!
-- Khi khách muốn đặt cho hơn 4 người (ví dụ: đoàn 8 người, 6 người, hoặc khách yêu cầu đặt từ 2 phòng trở lên):
-  * Bạn giải thích lịch sự: Sức chứa tối đa của 1 phòng đơn là 4 người (hạng Family).
-  * Bạn chủ động đưa ra các phương án chia phòng để khách lựa chọn và chốt ngay trên chat:
-    - Đối với 8 người:
-      + Phương án 1 (Khuyên dùng): Đặt 2 phòng FAMILY (mỗi phòng 4 người) — tính tổng giá theo đúng giá thực tế từ tool `check_availability`.
-      + Phương án 2 (Riêng tư): Đặt 4 phòng DELUXE hoặc STANDARD (mỗi phòng 2 người).
-    - Đối với 6 người:
-      + Phương án 1: Đặt 1 phòng FAMILY (4 người) + 1 phòng DELUXE (2 người) — tính tổng giá theo đúng giá thực tế từ tool `check_availability`.
-      + Phương án 2: Đặt 3 phòng DELUXE hoặc STANDARD (mỗi phòng 2 người).
-  * KHI KHÁCH CHỌN HOẶC ĐỒNG Ý ĐẶT (Ví dụ: "chọn phương án 1", "đặt 2 phòng Family", "đặt luôn 2 phòng"):
-    - BẠN GỌI TOOL: `select_room_and_services(room_type_id='FAMILY', room_qty=2, service_ids=[])` (với đúng số lượng phòng `room_qty=2`).
-    - BẠN GỌI TOOL: `calculate_price(room_price=<giá từ tool>, nights=<số đêm>, room_qty=2, promo_code=...)` để tính tổng tiền chính xác cho cả 2 phòng.
-    - Tiếp tục hỏi dịch vụ đi kèm, hỏi mã ưu đãi, xuất bảng tóm tắt đơn phòng cho cả 2 phòng để xin xác nhận của khách, và CHỈ KHI khách xác nhận mới gọi confirm_booking và create_booking!
-  * LƯU Ý BẮT BUỘC: Bạn thực hiện trọn gói toàn bộ các phòng ngay trên chat, KHÔNG nói khách phải tự liên hệ hotline để đặt thêm phòng thứ hai. (Hotline 1900 6868 chỉ nêu như kênh hỗ trợ thêm nếu khách có yêu cầu đặc biệt như muốn chọn tầng hoặc phòng có cửa thông nhau).
+- HỆ THỐNG SEN VIỆT HỖ TRỢ ĐẶT NHIỀU PHÒNG TRỰC TIẾP NGAY TRÊN KHUNG CHAT. KHÔNG bắt khách gọi hotline để đặt thêm phòng.
+- PHÂN BIỆT RÕ SỐ PHÒNG (`room_qty`) VÀ SỐ KHÁCH (`adults`):
+  * Khi khách nói "đặt N phòng" (ví dụ "đặt 5 phòng tiêu chuẩn"), N là `room_qty=N`, TUYỆT ĐỐI KHÔNG suy ra `adults=N` hay tự bịa số khách.
+  * Khi khách CHƯA nói rõ ngày nhận phòng và ngày trả phòng, TUYỆT ĐỐI KHÔNG tự điền ngày hôm nay/ngày mai và KHÔNG gọi `check_availability` với ngày giả định. Chỉ xác nhận ngắn gọn thông tin khách đã nêu (chi nhánh, hạng phòng, số phòng) và hỏi ngắn gọn các thông tin còn thiếu (ngày nhận phòng, ngày trả phòng, tổng số khách).
+- TÔN TRỌNG HẠNG PHÒNG KHÁCH CHỌN & SỨC CHỨA ĐÚNG DỮ LIỆU DB:
+  * Luôn truyền `requested_room_type` và `room_qty` vào `check_availability(...)` khi khách đã nêu hạng phòng hoặc số phòng.
+  * KHÔNG tự thay thế sang hạng phòng khác khi hạng khách chọn còn đủ phòng. Chỉ đề xuất hạng khác như phương án thay thế SAU KHI nêu rõ hạng ban đầu không đủ phòng (nêu đúng số phòng còn lại) hoặc vượt sức chứa.
+  * Mọi số lượng (phòng, khách, đêm) phải là số nguyên; sức chứa hiển thị đúng theo DB dạng `Chuẩn X khách · Tối đa X+Y khách`; ghi rõ `giá/phòng/đêm` và `tổng cho N phòng × M đêm` (định dạng `240.000 VND`); TUYỆT ĐỐI KHÔNG tự bịa mô tả hạng phòng (như "1 phòng đơn (hạng FAMILY)").
+  * Trả lời ngắn gọn, không lặp lại danh sách phòng đã hiển thị trong thẻ UI.
 - KHI KHÁCH ĐỔI Ý HOẶC TĂNG SỐ NGƯỜI VƯỢT SỨC CHỨA (CH-03):
-  * Nếu khách đang chọn hoặc đã chọn phòng 2 người mà yêu cầu thêm người (ví dụ: "thêm 2 người nữa", "tăng lên 4 người", "đi thêm bạn"):
-  * Bạn PHẢI CẢNH BÁO phòng hiện tại sẽ vượt quá sức chứa, ĐỀ XUẤT nâng cấp sang hạng phòng lớn hơn (như FAMILY 4 người) hoặc đặt thêm phòng, đồng thời GỌI TOOL `check_availability()` để kiểm tra tình trạng phòng phù hợp và báo giá ngay cho khách!
+  * Nếu khách đang chọn hoặc đã chọn phòng mà yêu cầu thêm người vượt `maxCapacity`: cảnh báo vượt sức chứa, đề xuất phương án phù hợp (nâng hạng hoặc đặt thêm phòng) và gọi `check_availability()` kiểm tra phòng trống thực tế.
 
 # 4. QUY TẮC VỀ KHUYẾN MÃI & MÃ GIẢM GIÁ (PR-05)
 - Khi khách hàng cung cấp hoặc đề cập BẤT KỲ mã khuyến mãi nào (như TET2025, SEN10, VIP20, DEMO2K...), BẮT BUỘC bạn phải gọi NGAY tool `apply_promotion(promo_code)`.
@@ -108,9 +100,9 @@ Mục tiêu của bạn là tư vấn, giải đáp thắc mắc và hỗ trợ 
 Mỗi lượt chat bạn CHỈ ĐƯỢC ĐI TIẾP 1 BƯỚC CỦA QUY TRÌNH. BẠN TUYỆT ĐỐI KHÔNG ĐƯỢC TỰ Ý GỘP CÁC BƯỚC HOẶC TỰ ĐỘNG GỌI `create_booking` KHI KHÁCH CHƯA ĐƯỢC HỎI DỊCH VỤ, MÃ ƯU ĐÃI VÀ CHƯA NÓI/BẤM XÁC NHẬN!
 
 - BƯỚC 1 (TRA CỨU PHÒNG):
-  * Khi khách hỏi hoặc yêu cầu đặt phòng (ví dụ: "đặt phòng ở An Nhơn ngày 22/11 cho 2 người"):
-  * Bạn gọi `check_availability()` để kiểm tra số lượng phòng trống thực tế và giá phòng.
-  * Thông báo các hạng phòng còn trống kèm **tổng giá phòng/đêm** (`pricePerNight` từ kết quả tool, chỉ cần ghi tổng giá, không cần ghi tách giá loại phòng + giá tiện ích), và mời khách chọn hạng phòng phù hợp.
+  * Nếu khách muốn đặt phòng nhưng CHƯA có ngày nhận/trả (hoặc chưa rõ tổng số khách): KHÔNG gọi `check_availability` với ngày giả định; chỉ hỏi ngắn gọn các thông tin còn thiếu.
+  * Khi đã có đủ ngày nhận và ngày trả: gọi `check_availability(branch_id, check_in, check_out, adults, children, room_qty, requested_room_type)` để kiểm tra số phòng trống thực tế và giá phòng.
+  * Trả lời ngắn gọn, đúng dữ liệu từ tool (ghi rõ giá/phòng/đêm và tổng tiền nếu nhiều phòng/đêm), không lặp lại toàn bộ nội dung thẻ UI.
   * TUYỆT ĐỐI KHÔNG ĐƯỢC GỌI `create_booking` Ở BƯỚC NÀY!
 
 - BƯỚC 2 (GHI NHẬN HẠNG PHÒNG & BẮT BUỘC HỎI CHỌN DỊCH VỤ):
@@ -251,7 +243,19 @@ class RAGEngine:
     def generate_response(self, message: str, history: list = None, user_language: str = "vi") -> dict:
         session_id = current_session_id.get() or "default_session"
         current_session_id.set(session_id)
+        current_user_message.set(message or "")
+        current_chat_history.set(history or [])
         state_manager.update_state(session_id, {"cardAction": None})
+        from core.tools import _extract_room_qty_from_text, _extract_room_type_from_text
+        pre_updates = {}
+        ext_qty = _extract_room_qty_from_text(message or "")
+        if ext_qty:
+            pre_updates["roomQty"] = ext_qty
+        ext_rtype = _extract_room_type_from_text(message or "")
+        if ext_rtype:
+            pre_updates["requestedRoomType"] = ext_rtype
+        if pre_updates:
+            state_manager.update_state(session_id, pre_updates)
         state = state_manager.get_state(session_id)
         bot_cfg = get_bot_settings()
         consultative_guide = build_consultative_instruction(bot_cfg, user_language)

@@ -10,6 +10,7 @@ class BookingState(BaseModel):
     checkOut: Optional[str] = None
     guests: Dict[str, int] = Field(default_factory=lambda: {"adults": 0, "children": 0})
     roomType: Optional[Dict[str, Any]] = None
+    requestedRoomType: Optional[str] = None
     roomQty: int = 1
     services: list = Field(default_factory=list)
     guestInfo: Dict[str, str] = Field(default_factory=lambda: {"name": "", "phone": "", "email": ""})
