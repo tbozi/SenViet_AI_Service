@@ -52,7 +52,7 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
         cur.execute("""
 
-            SELECT h.id, h.name, h.address, h.phone, h.province_name
+            SELECT h.id, h.name, h.address, h.phone, h.province_name, COALESCE(h.payment_timeout_minutes, 5) AS payment_timeout_minutes
 
             FROM hotels h;
 
@@ -62,6 +62,8 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
         for h in hotels:
 
+            timeout_mins = int(h['payment_timeout_minutes'] or 5)
+
             text = (
 
                 f"Chi nhánh khách sạn: {h['name']}.\n"
@@ -70,7 +72,9 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
                 f"Tỉnh/Thành phố: {h['province_name'] or 'N/A'}.\n"
 
-                f"Số điện thoại liên hệ hotline: {h['phone'] or '1900 8888'}."
+                f"Số điện thoại liên hệ hotline: {h['phone'] or '1900 8888'}.\n"
+
+                f"Thời gian giữ phòng tạm thời chờ thanh toán: {timeout_mins} phút."
 
             )
 
@@ -536,7 +540,7 @@ def fetch_hotel_knowledge() -> List[Dict[str, Any]]:
 
                     "Phương thức thanh toán được chấp nhận tại Chuỗi Khách sạn Sen Việt:\n"
 
-                    "1. Thanh toán chuyển khoản trực tuyến quét mã VietQR tự động qua cổng PayOS (giữ phòng ưu tiên trong 5 phút).\n"
+                    "1. Thanh toán chuyển khoản trực tuyến quét mã VietQR tự động qua cổng PayOS (giữ phòng tạm thời theo thời gian chờ thanh toán của từng chi nhánh, mặc định 5 phút).\n"
 
                     "2. Thanh toán trực tiếp tại quầy lễ tân (bằng tiền mặt hoặc thẻ POS) khi khách làm thủ tục nhận phòng (Check-in).\n"
 

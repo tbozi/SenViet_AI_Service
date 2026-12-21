@@ -101,7 +101,7 @@ FAQ_CACHE = [
         ],
         "reply_vi": (
             "Dạ, Sen Việt Luxury hỗ trợ các phương thức thanh toán an toàn và tiện lợi sau:\n\n"
-            "1. **Chuyển khoản VietQR tự động (PayOS):** Tạo mã QR giữ phòng ưu tiên trong **5 phút**, hệ thống tự động xác nhận ngay khi thanh toán thành công.\n"
+            "1. **Chuyển khoản VietQR tự động (PayOS):** Tạo mã QR giữ phòng tạm thời theo thời gian cấu hình của từng chi nhánh (mặc định **5 phút**), hệ thống tự động xác nhận ngay khi thanh toán thành công.\n"
             "2. **Thanh toán trực tiếp tại quầy lễ tân (CASH):** Thanh toán bằng tiền mặt hoặc thẻ POS khi Quý khách làm thủ tục nhận phòng.\n"
             "3. **Thẻ & Ví điện tử:** Hỗ trợ thẻ quốc tế (Visa, MasterCard, JCB) và cổng thanh toán trực tuyến."
         ),

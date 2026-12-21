@@ -81,7 +81,7 @@ def list_branches() -> str:
 
 
 
-        cur.execute("SELECT id, name, address FROM hotels")
+        cur.execute("SELECT id, name, address, COALESCE(payment_timeout_minutes, 5) FROM hotels")
 
 
 
@@ -97,7 +97,7 @@ def list_branches() -> str:
 
 
 
-        branches = [{"id": r[0], "name": r[1], "address": r[2]} for r in rows]
+        branches = [{"id": r[0], "name": r[1], "address": r[2], "paymentTimeoutMinutes": int(r[3] or 5)} for r in rows]
 
 
 

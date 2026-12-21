@@ -257,6 +257,19 @@ class RAGEngine:
         if pre_updates:
             state_manager.update_state(session_id, pre_updates)
         state = state_manager.get_state(session_id)
+        if state.branch and state.branch.get("id"):
+            try:
+                from core.database import get_db_connection
+                from core.tools import _get_branch_payment_timeout
+                conn_to = get_db_connection()
+                cur_to = conn_to.cursor()
+                live_timeout = _get_branch_payment_timeout(cur_to, state.branch.get("id"))
+                cur_to.close()
+                conn_to.close()
+                if live_timeout != getattr(state, "paymentTimeoutMinutes", 5):
+                    state = state_manager.update_state(session_id, {"paymentTimeoutMinutes": live_timeout})
+            except Exception:
+                pass
         bot_cfg = get_bot_settings()
         consultative_guide = build_consultative_instruction(bot_cfg, user_language)
         
