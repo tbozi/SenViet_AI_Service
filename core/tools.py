@@ -30,6 +30,17 @@ from core.context import current_session_id, current_user_message, current_chat_
 
 
 
+def _get_branch_payment_timeout(cur, branch_id) -> int:
+    """Lấy thời gian chờ thanh toán (phút) riêng của chi nhánh; mặc định 5 phút nếu chưa cấu hình."""
+    try:
+        cur.execute("SELECT COALESCE(payment_timeout_minutes, 5) FROM hotels WHERE id = %s", (branch_id,))
+        row = cur.fetchone()
+        val = int(row[0]) if row and row[0] is not None else 5
+        return val if 1 <= val <= 1440 else 5
+    except Exception:
+        return 5
+
+
 def _update_state(updates: dict):
 
 
@@ -270,6 +281,7 @@ def check_availability(
         ci_date_str = str(check_in_clean)[:10]
         is_today_or_past = ci_date_str <= get_current_date()
         status_clause = "r.room_status = 'READY'" if is_today_or_past else "r.room_status NOT IN ('MAINTENANCE', 'CLEANING')"
+        branch_timeout_mins = _get_branch_payment_timeout(cur, branch_id)
 
         # Truy vấn số lượng phòng trống thực tế theo từng room_type từ database (khớp 100% RoomServiceImpl)
         cur.execute(f"""
@@ -292,7 +304,7 @@ def check_availability(
                       WHERE bd.room_id = r.room_id
                         AND bk.booking_status IN (0, 1, 2)
                         AND bd.status NOT IN ('CHECKED_OUT', 'CANCELLED')
-                        AND (bk.booking_status <> 0 OR bk.created_at >= NOW() - INTERVAL '5 minutes')
+                        AND (bk.booking_status <> 0 OR bk.created_at >= NOW() - MAKE_INTERVAL(mins => %s))
                         AND bd.checkin_time < %s
                         AND bd.checkout_time > %s
                   )
@@ -304,7 +316,7 @@ def check_availability(
                 MIN(ar.amenities_price) AS min_amenities_price
             FROM avail_rooms ar
             GROUP BY ar.room_type
-        """, (branch_id, co_time, ci_time))
+        """, (branch_id, branch_timeout_mins, co_time, ci_time))
 
         avail_rows = cur.fetchall()
         real_avail = {row[0]: int(row[1]) for row in avail_rows}
@@ -577,6 +589,7 @@ def check_availability(
             "roomQty": room_qty,
             "requestedRoomType": req_rtype,
             "availableRooms": card_rooms,
+            "paymentTimeoutMinutes": branch_timeout_mins,
             "cardAction": "SHOW_ROOM_OPTIONS" if card_rooms else None,
             "promoCode": None,
             "services": [],
@@ -1416,6 +1429,7 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
         from core.clock import get_current_date
         ci_ts = f"{check_in}T14:00:00"
         co_ts = f"{check_out}T12:00:00"
+        calc_timeout_mins = _get_branch_payment_timeout(cur, branch_id)
         calc_status_clause = "r.room_status = 'READY'" if str(check_in)[:10] <= get_current_date() else "r.room_status NOT IN ('MAINTENANCE', 'CLEANING')"
         cur.execute(f"""
             SELECT r.room_id, COALESCE(SUM(a.price), 0) AS amenities_price
@@ -1433,14 +1447,14 @@ def calculate_price(room_price: float, nights: int, room_qty: int, promo_code: s
                   JOIN bookings bk ON bd.booking_id = bk.booking_id
                   WHERE bd.status NOT IN ('CHECKED_OUT', 'CANCELLED')
                     AND bk.booking_status IN (0, 1, 2)
-                    AND (bk.booking_status <> 0 OR bk.created_at >= NOW() - INTERVAL '5 minutes')
+                    AND (bk.booking_status <> 0 OR bk.created_at >= NOW() - MAKE_INTERVAL(mins => %s))
                     AND bd.checkin_time < %s
                     AND bd.checkout_time > %s
               )
             GROUP BY r.room_id
             ORDER BY amenities_price ASC, r.room_id ASC
             LIMIT %s
-        """, (branch_id, room_type, co_ts, ci_ts, room_qty))
+        """, (branch_id, room_type, calc_timeout_mins, co_ts, ci_ts, room_qty))
         candidate_rooms = cur.fetchall()
         amenities_per_night_total = sum(float(r[1] or 0) for r in candidate_rooms)
 
@@ -1843,6 +1857,7 @@ def create_booking(payment_method: str) -> str:
 
 
         from core.clock import get_current_date
+        book_timeout_mins = _get_branch_payment_timeout(cur, branch_id)
         book_status_clause = "r.room_status = 'READY'" if str(check_in)[:10] <= get_current_date() else "r.room_status NOT IN ('MAINTENANCE', 'CLEANING')"
 
         query = f"""
@@ -1859,7 +1874,7 @@ def create_booking(payment_method: str) -> str:
               JOIN bookings bk ON bd.booking_id = bk.booking_id
               WHERE bd.status NOT IN ('CHECKED_OUT', 'CANCELLED')
                 AND bk.booking_status IN (0, 1, 2)
-                AND (bk.booking_status <> 0 OR bk.created_at >= NOW() - INTERVAL '5 minutes')
+                AND (bk.booking_status <> 0 OR bk.created_at >= NOW() - MAKE_INTERVAL(mins => %s))
                 AND bd.checkin_time < %s
                 AND bd.checkout_time > %s
           )
@@ -1869,7 +1884,7 @@ def create_booking(payment_method: str) -> str:
 
 
 
-        cur.execute(query, (branch_id, room_type.upper(), check_out, check_in, room_qty))
+        cur.execute(query, (branch_id, room_type.upper(), book_timeout_mins, check_out, check_in, room_qty))
 
 
 
@@ -2054,6 +2069,7 @@ def create_booking(payment_method: str) -> str:
 
 
                 "paymentMethod": payment_method,
+                "paymentTimeoutMinutes": book_timeout_mins,
                 "qrUrl": None,
                 "checkoutUrl": None,
                 "currentStep": "SELECT_PAYMENT"

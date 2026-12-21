@@ -29,6 +29,7 @@ class BookingState(BaseModel):
     checkoutUrl: Optional[str] = None
     orderCode: Optional[int] = None
     amountToPay: Optional[float] = None
+    paymentTimeoutMinutes: int = 5
     cardAction: Optional[str] = None
     isConfirmed: bool = False
     isAuthenticated: bool = False
