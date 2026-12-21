@@ -364,7 +364,8 @@ def check_availability(
                 std_cap = max(1, int(p[2] or 1))
                 extra_cap = max(0, int(p[3] or 0))
                 max_cap = int(std_cap + extra_cap)
-                area_val = float(p[4]) if len(p) > 4 and p[4] else 0.0
+                area_raw = float(p[4]) if len(p) > 4 and p[4] else 0.0
+                area_val = int(area_raw) if area_raw == int(area_raw) else area_raw
                 if adults > 0:
                     needed_qty = int(max(room_qty, (adults + max_cap - 1) // max_cap))
                 else:
@@ -508,7 +509,8 @@ def check_availability(
             price_breakdown = f"{_format_vnd(price_val)}/phòng/đêm"
             std_cap = int(p[2] or 0)
             extra_cap = int(p[3] or 0)
-            area_val = float(p[4]) if len(p) > 4 and p[4] else 0.0
+            area_raw = float(p[4]) if len(p) > 4 and p[4] else 0.0
+            area_val = int(area_raw) if area_raw == int(area_raw) else area_raw
             max_cap = int(std_cap + extra_cap)
             avail_qty = int(real_avail.get(rtype, 0))
             has_enough = bool(avail_qty >= room_qty and avail_qty > 0)

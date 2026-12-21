@@ -284,6 +284,8 @@ class TestReproMultiRoomBug(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(std["suggestedRooms"], 2)
         self.assertEqual(std["totalForStay"], 960000.0)
         self.assertEqual(std["totalForStayFormatted"], "960.000 VND (2 phòng × 2 đêm)")
+        self.assertEqual(std["area"], 45)
+        self.assertIsInstance(std["area"], int)
 
 
 if __name__ == "__main__":

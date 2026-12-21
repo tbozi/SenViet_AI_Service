@@ -328,6 +328,9 @@ async def chat_endpoint(request: ChatRequest):
             "checkOut": None,
 
             "roomType": None,
+            "requestedRoomType": None,
+            "roomQty": 1,
+            "guests": {"adults": 0, "children": 0},
 
             "availableRooms": [],
 
