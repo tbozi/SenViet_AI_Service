@@ -234,20 +234,22 @@ def check_availability(
             except Exception:
                 valid_dates = False
 
-        if not valid_dates:
+        if not valid_dates or adults <= 0:
             conn_b = get_db_connection()
             cur_b = conn_b.cursor()
             cur_b.execute("SELECT name FROM hotels WHERE id = %s", (branch_id,))
             hname_b = cur_b.fetchone()
             cur_b.close()
             conn_b.close()
-            missing_fields = ["ngày nhận phòng", "ngày trả phòng"]
+            missing_fields = []
+            if not valid_dates:
+                missing_fields.extend(["ngày nhận phòng", "ngày trả phòng"])
             if adults <= 0:
                 missing_fields.append("tổng số khách")
             _update_state({
                 "branch": {"id": branch_id, "name": hname_b[0] if hname_b else "Chi nhánh Sen Việt"},
-                "checkIn": None,
-                "checkOut": None,
+                "checkIn": check_in_clean if valid_dates else None,
+                "checkOut": check_out_clean if valid_dates else None,
                 "guests": {"adults": adults, "children": children},
                 "roomQty": room_qty,
                 "requestedRoomType": req_rtype,
@@ -260,13 +262,15 @@ def check_availability(
                 "recorded": {
                     "branch_id": branch_id,
                     "branch_name": hname_b[0] if hname_b else "",
+                    "check_in": check_in_clean if valid_dates else None,
+                    "check_out": check_out_clean if valid_dates else None,
                     "room_qty": room_qty,
                     "requested_room_type": req_rtype,
                     "guests_adults": adults if adults > 0 else None,
                 },
                 "message": (
                     f"Chưa thể kiểm tra phòng trống vì khách chưa cung cấp: {', '.join(missing_fields)}. "
-                    "KHÔNG tự điền ngày mặc định và KHÔNG gợi ý hạng phòng khác. "
+                    "KHÔNG tự điền ngày mặc định, KHÔNG tự bịa số khách và KHÔNG gợi ý hạng phòng khác. "
                     "Hãy xác nhận ngắn gọn thông tin đã ghi nhận và chỉ hỏi phần còn thiếu."
                 ),
             }, ensure_ascii=False)
@@ -735,6 +739,12 @@ def select_room_and_services(room_type_id: str, room_qty: int, service_ids: list
                 "status": "error",
                 "code": "LOGIN_REQUIRED",
                 "message": "CHÍNH SÁCH KHÁCH VÃNG LAI: Khách hàng hiện chưa đăng nhập tài khoản (isAuthenticated = False). Theo quy định của hệ thống Sen Việt Luxury, khách vãng lai chỉ được hỏi thăm thông tin, tra cứu phòng trống, giá phòng, dịch vụ và ưu đãi. Để tiến hành giữ chỗ hoặc đặt phòng thực tế, bạn BẮT BUỘC phải lịch sự mời khách hàng bấm nút [Đăng nhập] ở góc trên bên phải màn hình (hoặc bấm vào nút Đặt phòng trên thẻ để chuyển sang trang Đăng nhập) rồi mới tiếp tục đặt phòng!"
+            }, ensure_ascii=False)
+        if not st.checkIn or not st.checkOut or int((st.guests or {}).get("adults") or 0) <= 0:
+            return json.dumps({
+                "status": "error",
+                "code": "MISSING_INFO",
+                "message": "Chưa có đầy đủ ngày nhận/trả hoặc tổng số khách. Vui lòng hỏi khách thông tin còn thiếu trước khi chọn phòng."
             }, ensure_ascii=False)
 
 
@@ -1698,7 +1708,12 @@ def create_booking(payment_method: str) -> str:
 
 
 
-        adults = state.guests.get('adults', 2)
+        adults = int((state.guests or {}).get('adults') or 0)
+        if adults <= 0:
+            return json.dumps({
+                "status": "error",
+                "message": "Chưa có thông tin tổng số khách. Vui lòng hỏi khách số lượng người lớn/trẻ em trước khi tạo đơn."
+            }, ensure_ascii=False)
 
 
 

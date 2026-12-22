@@ -287,6 +287,47 @@ class TestReproMultiRoomBug(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(std["area"], 45)
         self.assertIsInstance(std["area"], int)
 
+    def test_blocks_booking_when_dates_present_but_guests_missing(self):
+        """When dates are provided but guests count is missing (adults=0):
+        - check_availability returns missing_info and does not emit SHOW_ROOM_OPTIONS
+        - select_room_and_services blocks with MISSING_INFO
+        """
+        from core.context import current_session_id, current_user_message, current_chat_history
+        from core.state_manager import state_manager
+        from core.tools import check_availability, select_room_and_services
+
+        sid = f"unit_noguest_{uuid.uuid4().hex[:8]}"
+        current_session_id.set(sid)
+        current_user_message.set("đặt 2 phòng tiêu chuẩn ngày 25/12 đến 27/12")
+        current_chat_history.set([])
+        state_manager.reset_state(sid)
+        state_manager.update_state(sid, {"isAuthenticated": True})
+
+        with patch("core.tools.get_db_connection", side_effect=lambda: FakeConnection()):
+            raw = check_availability(
+                branch_id=1.0,
+                check_in="2026-12-25",
+                check_out="2026-12-27",
+                adults=2.0,
+                children=0.0,
+                room_qty=2.0,
+                requested_room_type="STANDARD",
+            )
+
+        data = json.loads(raw)
+        st = state_manager.get_state(sid).model_dump()
+        self.assertEqual(data["status"], "missing_info")
+        self.assertIn("tổng số khách", data["missing"])
+        self.assertEqual(st["checkIn"], "2026-12-25")
+        self.assertEqual(st["checkOut"], "2026-12-27")
+        self.assertEqual(st["guests"]["adults"], 0)
+        self.assertIsNone(st["cardAction"])
+        self.assertEqual(st["availableRooms"], [])
+
+        sel = json.loads(select_room_and_services("STANDARD", 2, []))
+        self.assertEqual(sel["status"], "error")
+        self.assertEqual(sel["code"], "MISSING_INFO")
+
 
 if __name__ == "__main__":
     unittest.main()
