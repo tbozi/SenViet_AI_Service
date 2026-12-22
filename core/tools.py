@@ -652,7 +652,7 @@ def list_services(branch_id: int) -> str:
         cur = conn.cursor()
         if branch_id and int(branch_id) > 0:
             cur.execute(
-                "SELECT service_id, name, price, unit FROM services WHERE active = true AND hotel_id = %s ORDER BY service_id",
+                "SELECT service_id, name, price, unit FROM services WHERE active = true AND (hotel_id = %s OR hotel_id IS NULL) ORDER BY (hotel_id IS NULL), service_id",
                 (int(branch_id),),
             )
         else:

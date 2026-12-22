@@ -176,6 +176,12 @@ def check_semantic_cache(
 
     text = user_message.strip().lower()
 
+    # Cho phép câu hỏi chính sách hủy/hoàn tiền vào cache nếu không nhắc mã đơn cụ thể
+    is_policy_question = bool(
+        re.search(r"(chính\s+sách|quy\s+định|policy|mất\s+phí|phí\s+hủy|như\s+thế\s+nào|bao\s+nhiêu)", text)
+        and not re.search(r"\b(bk|sv)\d+", text)
+    )
+
     # Nếu tin nhắn có vẻ là dữ liệu nhập liệu hoặc thao tác đặt phòng/thanh toán, bỏ qua cache
     booking_signals = [
         r"\d{1,2}[/-]\d{1,2}",        # Ngày tháng
@@ -187,9 +193,10 @@ def check_semantic_cache(
         r"kiểm\s+tra", r"xác\s+nhận", r"hủy\s+(đơn|phòng|đặt)", r"áp\s+dụng",
         r"\b(standard|deluxe|family|suite|tiêu\s+chuẩn|cao\s+cấp|gia\s+đình|thượng\s+hạng)\b",
     ]
-    for sig in booking_signals:
-        if re.search(sig, text):
-            return None
+    if not is_policy_question:
+        for sig in booking_signals:
+            if re.search(sig, text):
+                return None
 
     active_step = str((current_state or {}).get("currentStep") or "").upper()
     in_booking_flow = active_step in {
