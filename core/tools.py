@@ -132,6 +132,23 @@ _GUEST_MENTION_RE = re.compile(
 )
 
 _ROOM_QTY_RE = re.compile(r"\b(\d+)\s*(?:phòng|rooms?)\b", re.IGNORECASE)
+_BOOKING_INTENT_RE = re.compile(
+    r"(\bđặt\b|\bbook\b|\bgiữ\s+phòng\b|\bchốt\b|\bmuốn\s+thuê\b|\bthuê\s+\d*\s*phòng\b)",
+    re.IGNORECASE,
+)
+_INQUIRY_RE = re.compile(
+    r"(bao\s+nhiêu\s+phòng|con\s+bao\s+nhieu|còn\s+bao\s+nhiêu|còn\s+trống|còn\s+phòng|mấy\s+phòng|những\s+hạng\s+phòng|các\s+hạng\s+phòng|tham\s+khảo|giá\s+phòng|how\s+many|what\s+rooms)",
+    re.IGNORECASE,
+)
+
+
+def _is_inquiry_only(text: str) -> bool:
+    t = (text or "").strip()
+    if not t:
+        return False
+    if _BOOKING_INTENT_RE.search(t):
+        return False
+    return bool(_INQUIRY_RE.search(t))
 
 
 def _extract_room_type_from_text(text: str) -> Optional[str]:
@@ -192,17 +209,21 @@ def check_availability(
 
         sid = current_session_id.get()
         st_cur = state_manager.get_state(sid) if sid else None
+        cur_msg_text = current_user_message.get() or ""
         user_text = _conversation_user_text()
+        inquiry_only = _is_inquiry_only(cur_msg_text)
 
         # Đồng bộ số phòng & hạng phòng từ tin nhắn nếu LLM không truyền đúng
-        msg_qty = _extract_room_qty_from_text(current_user_message.get() or "")
-        if msg_qty and room_qty == 1 and msg_qty > 1:
+        msg_qty = _extract_room_qty_from_text(cur_msg_text)
+        if inquiry_only and not msg_qty:
+            room_qty = 1
+        elif msg_qty and room_qty == 1 and msg_qty > 1:
             room_qty = msg_qty
-        elif st_cur and getattr(st_cur, "roomQty", 1) > 1 and room_qty == 1:
+        elif st_cur and getattr(st_cur, "roomQty", 1) > 1 and room_qty == 1 and not inquiry_only:
             room_qty = int(st_cur.roomQty)
 
         if not req_rtype:
-            req_rtype = _extract_room_type_from_text(current_user_message.get() or "") or (
+            req_rtype = _extract_room_type_from_text(cur_msg_text) or (
                 getattr(st_cur, "requestedRoomType", None) if st_cur else None
             )
 
@@ -234,7 +255,15 @@ def check_availability(
             except Exception:
                 valid_dates = False
 
-        if not valid_dates or adults <= 0:
+        if inquiry_only and not valid_dates:
+            from datetime import timedelta as _td
+            from core.clock import get_current_date
+            today_str = get_current_date()
+            d_today = _dt.strptime(today_str, "%Y-%m-%d")
+            check_in_clean = today_str
+            check_out_clean = (d_today + _td(days=1)).strftime("%Y-%m-%d")
+            nights = 1
+        elif not valid_dates or adults <= 0:
             conn_b = get_db_connection()
             cur_b = conn_b.cursor()
             cur_b.execute("SELECT name FROM hotels WHERE id = %s", (branch_id,))
@@ -582,6 +611,33 @@ def check_availability(
             card_rooms = [req_match] if (req_match and req_match["hasEnoughRooms"]) else []
         else:
             card_rooms = [r for r in rooms if r["hasEnoughRooms"]]
+
+        if inquiry_only and not valid_dates:
+            _update_state({
+                "branch": {"id": branch_id, "name": hname[0] if hname else "Chi nhánh Sen Việt"},
+                "hotelId": branch_id,
+                "checkIn": None,
+                "checkOut": None,
+                "guests": {"adults": adults, "children": children},
+                "roomQty": 1,
+                "requestedRoomType": req_rtype,
+                "availableRooms": [],
+                "cardAction": None,
+            })
+            return json.dumps({
+                "status": "success",
+                "is_inquiry_only": True,
+                "as_of_date": check_in_clean,
+                "branch_id": branch_id,
+                "branch_name": hname[0] if hname else "",
+                "requested_room_type": req_rtype,
+                "rooms": rooms,
+                "message": (
+                    "Khách CHỈ ĐANG HỎI THAM KHẢO số lượng phòng/thông tin phòng hiện có (chưa có ý định đặt phòng). "
+                    "Hãy trả lời ngắn gọn, trực tiếp số lượng phòng trống hiện tại (tính tại thời điểm hiện tại), giá/phòng/đêm và sức chứa; "
+                    "KHÔNG nói 'đã ghi nhận yêu cầu đặt phòng' và KHÔNG hỏi số khách."
+                ),
+            }, ensure_ascii=False)
 
         _update_state({
             "branch": {"id": branch_id, "name": hname[0] if hname else "Chi nhánh Sen Việt"},

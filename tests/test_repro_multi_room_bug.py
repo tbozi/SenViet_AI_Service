@@ -328,6 +328,44 @@ class TestReproMultiRoomBug(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sel["status"], "error")
         self.assertEqual(sel["code"], "MISSING_INFO")
 
+    def test_inquiry_only_returns_room_count_without_booking_state(self):
+        """When customer only asks 'phòng tiêu chuẩn con bao nhiêu phòng' (no booking intent):
+        - Returns current availableQty (3) without asking for guest count or recording a booking
+        - Leaves checkIn/checkOut/cardAction empty
+        """
+        from core.context import current_session_id, current_user_message, current_chat_history
+        from core.state_manager import state_manager
+        from core.tools import check_availability
+
+        sid = f"unit_inq_{uuid.uuid4().hex[:8]}"
+        current_session_id.set(sid)
+        current_user_message.set("phòng tiêu chuẩn con bao nhiêu phòng")
+        current_chat_history.set([])
+        state_manager.reset_state(sid)
+        state_manager.update_state(sid, {"isAuthenticated": True})
+
+        with patch("core.tools.get_db_connection", side_effect=lambda: FakeConnection()):
+            raw = check_availability(
+                branch_id=1.0,
+                check_in="2026-12-23",
+                check_out="2026-12-24",
+                adults=0,
+                children=0,
+                room_qty=4.0,
+                requested_room_type="STANDARD",
+            )
+
+        data = json.loads(raw)
+        st = state_manager.get_state(sid).model_dump()
+        self.assertEqual(data["status"], "success")
+        self.assertTrue(data.get("is_inquiry_only"))
+        std = next(r for r in data["rooms"] if r["roomType"] == "STANDARD")
+        self.assertEqual(std["availableQty"], 3)
+        self.assertIsNone(st["checkIn"])
+        self.assertIsNone(st["checkOut"])
+        self.assertIsNone(st["cardAction"])
+        self.assertEqual(st["roomQty"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
