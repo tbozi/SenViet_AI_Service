@@ -211,16 +211,26 @@ def check_availability(
         st_cur = state_manager.get_state(sid) if sid else None
         cur_msg_text = current_user_message.get() or ""
         user_text = _conversation_user_text()
-        inquiry_only = _is_inquiry_only(cur_msg_text)
+        prev_user_msgs = [
+            str(h.get("content") or "")
+            for h in (current_chat_history.get() or [])
+            if isinstance(h, dict) and h.get("role") == "user"
+        ]
+        last_prev_user = prev_user_msgs[-1] if prev_user_msgs else ""
+        inquiry_only = _is_inquiry_only(cur_msg_text) or (
+            not _BOOKING_INTENT_RE.search(cur_msg_text)
+            and not _DATE_MENTION_RE.search(cur_msg_text)
+            and _is_inquiry_only(last_prev_user)
+        )
 
-        # Đồng bộ số phòng & hạng phòng từ tin nhắn nếu LLM không truyền đúng
+        # Đồng bộ số phòng & hạng phòng từ tin nhắn; không để LLM tự bịa room_qty từ số thứ tự
         msg_qty = _extract_room_qty_from_text(cur_msg_text)
-        if inquiry_only and not msg_qty:
-            room_qty = 1
-        elif msg_qty and room_qty == 1 and msg_qty > 1:
+        if msg_qty:
             room_qty = msg_qty
-        elif st_cur and getattr(st_cur, "roomQty", 1) > 1 and room_qty == 1 and not inquiry_only:
+        elif st_cur and getattr(st_cur, "roomQty", 1) > 1 and not inquiry_only:
             room_qty = int(st_cur.roomQty)
+        else:
+            room_qty = 1
 
         if not req_rtype:
             req_rtype = _extract_room_type_from_text(cur_msg_text) or (

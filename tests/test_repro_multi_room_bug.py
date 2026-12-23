@@ -366,6 +366,39 @@ class TestReproMultiRoomBug(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(st["cardAction"])
         self.assertEqual(st["roomQty"], 1)
 
+    def test_followup_inquiry_after_asking_room_count_does_not_hallucinate_qty(self):
+        """Follow-up 'chi nhánh tây ninh, loại tiêu chuẩn' after 'phòng tiêu chuẩn con bao nhiêu phòng':
+        - Still treated as inquiry_only, room_qty=1 (ignores LLM hallucinated room_qty=4)
+        """
+        from core.context import current_session_id, current_user_message, current_chat_history
+        from core.state_manager import state_manager
+        from core.tools import check_availability
+
+        sid = f"unit_inq_fu_{uuid.uuid4().hex[:8]}"
+        current_session_id.set(sid)
+        current_user_message.set("chi nhánh tây ninh, loại tiêu chuẩn")
+        current_chat_history.set([
+            {"role": "user", "content": "phòng tiêu chuẩn con bao nhiêu phòng"},
+            {"role": "model", "content": "Anh muốn hỏi chi nhánh nào?"},
+        ])
+        state_manager.reset_state(sid)
+
+        with patch("core.tools.get_db_connection", side_effect=lambda: FakeConnection()):
+            raw = check_availability(
+                branch_id=1.0,
+                check_in="2026-12-23",
+                check_out="2026-12-24",
+                adults=0,
+                children=0,
+                room_qty=4.0,
+                requested_room_type="STANDARD",
+            )
+
+        data = json.loads(raw)
+        self.assertEqual(data["status"], "success")
+        self.assertTrue(data.get("is_inquiry_only"))
+        self.assertEqual(state_manager.get_state(sid).roomQty, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
