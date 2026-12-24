@@ -23,3 +23,9 @@ Thumbs.db
 # Test scratch / logs
 *.log
 scratch/
+
+# Local scripts & AI agent tools
+run.bat
+run_ai.bat
+.codegraph/
+.agents/
