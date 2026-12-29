@@ -2230,9 +2230,11 @@ def create_payment_qr(booking_id: str, amount: float) -> str:
     from core.state_manager import state_manager
     from core.context import current_session_id
 
-    client_id = os.getenv("CLIENT_ID", "2b006e2b-baa6-4168-a9c8-9012b12f619b")
-    api_key = os.getenv("API_KEY", "4557908c-3623-4c66-8870-c6b6670568a7")
-    checksum_key = os.getenv("CHECKSUM_KEY", "f16ccac1a55fb42c98dc75691405ee5ccb9399429edc8ae196455602a7c71e17")
+    client_id = os.getenv("CLIENT_ID", "")
+    api_key = os.getenv("API_KEY", "")
+    checksum_key = os.getenv("CHECKSUM_KEY", "")
+    if not client_id or not api_key or not checksum_key:
+        return json.dumps({"status": "error", "message": "PayOS chưa được cấu hình biến môi trường (CLIENT_ID, API_KEY, CHECKSUM_KEY)."}, ensure_ascii=False)
 
     sid = current_session_id.get()
     state = state_manager.get_state(sid) if sid else None
